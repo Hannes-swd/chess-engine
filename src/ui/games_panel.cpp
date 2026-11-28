@@ -13,7 +13,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <ctime>
 #include <fstream>
+#include <map>
 #include <functional>
 #include <sstream>
 
@@ -101,6 +104,8 @@ bool GuiApp::openPgn(const std::string& text, const fs::path& path) {
         gamePlugins_.clear();
         endSoundGen_ = generation_;  // kein Schlussakkord beim Oeffnen
         loadedTags_ = rec->tags;
+        thinkMs_.clear();  // Bedenkzeiten aus [%emt], falls die Datei welche hat
+        for (const PlyFact& pf : plyFactsFromComments(*rec)) thinkMs_.push_back(pf.thinkMs);
         savePath_ = path;
         savedGen_ = generation_;  // nicht sofort neu speichern
         ratedGen_ = generation_;  // nie werten
@@ -118,59 +123,130 @@ bool GuiApp::openPgn(const std::string& text, const fs::path& path) {
 
 void GuiApp::openSavedGame(const fs::path& path) { openPgn(readFile(path), path); }
 
-void GuiApp::tabGames() {
+void GuiApp::pageGames() {
     const Palette& c = theme_.p();
     const float s = theme_.scale;
     if (ImGui::GetTime() - gamesScannedAt_ > 4.0) scanSavedGames();  // neue Dateien tauchen von selbst auf
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* hf = theme_.heading ? theme_.heading : ImGui::GetFont();
+    ImFont* sf = theme_.strong ? theme_.strong : ImGui::GetFont();
+    ImFont* f = ImGui::GetFont();
 
-    ImGui::BeginChild("##games", ImVec2(0, 0), ImGuiChildFlags_None);
+    const std::string sub = savedGames_.empty()
+                                ? std::string(tr("Jede beendete Partie wird hier automatisch abgelegt."))
+                                : std::to_string(savedGames_.size()) + tr(" gespeicherte Partien. Klick wählt aus, Doppelklick öffnet die Analyse.");
+    PageFrame pf = pageHeader(tr("Partien"), sub);
+    const float gap = 16 * s, pad = 16 * s;
+    // Handy: Vorschau und Export unter die Liste, sonst rechts daneben
+    const float sideW = narrow_ ? pf.W : std::clamp(pf.W * 0.30f, 300 * s, 380 * s);
+    const float mainW = narrow_ ? pf.W : pf.W - sideW - gap;
+    float y = pf.y;
 
-    // --- Liste der gespeicherten Partien ----------------------------------------------
-    sectionTitle(tr("Gespeichert"));
+    // --- Kennzahlen aus deiner Sicht -------------------------------------------------------
+    int wins = 0, draws = 0, losses = 0, analysed = 0;
+    double accSum = 0;
+    std::map<std::string, int> perDay;  // "2026-11-26" -> Anzahl
+    for (const SavedGame& g : savedGames_) {
+        const bool w = g.white == "Du", b = g.black == "Du";
+        if ((w && g.result == "1-0") || (b && g.result == "0-1")) ++wins;
+        else if ((w && g.result == "0-1") || (b && g.result == "1-0")) ++losses;
+        else if ((w || b) && g.result == "1/2-1/2") ++draws;
+        if (g.accuracyYou) accSum += *g.accuracyYou, ++analysed;
+        const std::string stem = g.path.stem().string();
+        if (stem.size() >= 10 && stem[4] == '-') ++perDay[stem.substr(0, 10)];
+    }
     {
-        const float btn = 22.0f * s + 2 * ImGui::GetStyle().FramePadding.y;
-        ImGui::SameLine(ImGui::GetContentRegionMax().x - 2 * btn - 4 * s);
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        if (iconButton("##paste", icon::upload, tr("PGN aus der Zwischenablage öffnen"))) {
-            if (char* clip = SDL_GetClipboardText()) {
-                openPgn(clip, {});
-                SDL_free(clip);
-            }
+        const float th = 86 * s;
+        const int tcols = narrow_ ? 3 : 5;  // Handy: 3 + 2 Kacheln
+        const float tw = (mainW - (tcols - 1) * 10 * s) / tcols;
+        const std::string acc = analysed ? std::to_string(static_cast<int>(std::lround(accSum / analysed))) + " %" : "–";
+        const std::string vals[5] = {std::to_string(savedGames_.size()), std::to_string(wins), std::to_string(draws),
+                                     std::to_string(losses), acc};
+        const char* labels[5] = {tr("Partien"), tr("Siege"), tr("Remis"), tr("Niederlagen"), tr("Genauigkeit")};
+        const ImVec4 cols[5] = {c.text, c.qBest, c.textMuted, c.qBlunder, c.text};
+        for (int i = 0; i < 5; ++i) {
+            const ImVec2 a(pf.x0 + (i % tcols) * (tw + 10 * s), y + (i / tcols) * (th + 10 * s));
+            statTile(dl, a, ImVec2(a.x + tw, a.y + th), vals[i], labels[i], cols[i]);
         }
-        ImGui::SameLine(0, 4 * s);
-        if (iconButton("##folder", icon::folder, tr("Ordner im Explorer öffnen"))) {
-            const std::string url = "file:///" + env::gamesDir().generic_string();
-            SDL_OpenURL(url.c_str());
-        }
-        ImGui::PopStyleColor();
+        y += ((5 + tcols - 1) / tcols) * (th + 10 * s) - 10 * s + gap;
     }
 
-    // Suche (Name, Eroeffnung, Datum) und Ergebnis-Filter aus deiner Sicht
+    // --- Aktivitaet: die letzten 20 Wochen als Kalender ---------------------------------------
+    {
+        const int weeks = narrow_ ? 15 : 26;
+        const float labelW = 34 * s;
+        const float cell = std::min(20 * s, (mainW - 2 * pad - labelW) / weeks - 4 * s);
+        const float boxH = pad + 34 * s + 7 * (cell + 4 * s) + pad;
+        theme_.box(dl, ImVec2(pf.x0, y), ImVec2(pf.x0 + mainW, y + boxH));
+        dl->AddText(sf, 16 * s, ImVec2(pf.x0 + pad, y + pad), Theme::u32(c.text), tr("Aktivität"));
+        const std::string total = std::to_string(perDay.size()) + tr(" Tage mit Partien");
+        const float tw = f->CalcTextSizeA(14 * s, FLT_MAX, 0.0f, total.c_str()).x;
+        dl->AddText(f, 14 * s, ImVec2(pf.x0 + mainW - pad - tw, y + pad + 2 * s), Theme::u32(c.textMuted), total.c_str());
+        const float gx = pf.x0 + pad + labelW, gy = y + pad + 34 * s;
+        const std::time_t now = std::time(nullptr);
+        std::tm today{};
+        today = env::localTime(now);
+        const int wd = (today.tm_wday + 6) % 7;  // Montag = 0
+        const char* dayNames[7] = {tr("Mo"), "", tr("Mi"), "", tr("Fr"), "", ""};
+        for (int d = 0; d < 7; ++d)
+            if (*dayNames[d]) dl->AddText(f, 12.5f * s, ImVec2(pf.x0 + pad, gy + d * (cell + 4 * s) + 2 * s), Theme::u32(c.textMuted), dayNames[d]);
+        for (int w = 0; w < weeks; ++w)
+            for (int d = 0; d < 7; ++d) {
+                const int back = (weeks - 1 - w) * 7 + (wd - d);
+                if (back < 0) continue;  // Zukunft
+                const std::time_t t = now - static_cast<std::time_t>(back) * 24 * 3600;
+                std::tm tm{};
+                tm = env::localTime(t);
+                char key[16];
+                std::strftime(key, sizeof(key), "%Y-%m-%d", &tm);
+                const auto it = perDay.find(key);
+                const int n = it == perDay.end() ? 0 : it->second;
+                const ImVec2 a(gx + w * (cell + 4 * s), gy + d * (cell + 4 * s)), b(a.x + cell, a.y + cell);
+                const float k = n == 0 ? 0.0f : n == 1 ? 0.45f : n == 2 ? 0.7f : 1.0f;
+                dl->AddRectFilled(a, b, Theme::u32(n ? alpha(c.accent, k) : c.bg));
+                dl->AddRect(a, b, Theme::u32(c.ink, n ? 0.9f : 0.25f), 0.0f, 0, 1.0f * s);
+                if (ImGui::IsMouseHoveringRect(a, b)) {
+                    char shown[16];
+                    std::strftime(shown, sizeof(shown), "%d.%m.%Y", &tm);
+                    ImGui::SetTooltip("%s: %d %s", shown, n, n == 1 ? tr("Partie") : tr("Partien"));
+                }
+                if (tm.tm_mday == 1 || (w == 0 && d == 0)) {  // Monatsanfang beschriften
+                    char mon[8];
+                    std::strftime(mon, sizeof(mon), "%m/%y", &tm);
+                    dl->AddText(f, 12 * s, ImVec2(a.x, gy - 18 * s), Theme::u32(c.textMuted), mon);
+                }
+            }
+        y += boxH + gap;
+    }
+
+    // --- Suche und Filter ------------------------------------------------------------------
+    const float listTop = y;
+    ImGui::SetCursorScreenPos(ImVec2(pf.x0, y));
+    const float searchW = narrow_ ? mainW : std::min(mainW * 0.45f, 360 * s);
+    ImGui::SetNextItemWidth(searchW);
+    ImGui::InputTextWithHint("##gfilter", tr("Suchen: Gegner, Eröffnung, Datum"), gamesFilter_, sizeof(gamesFilter_));
+    {
+        const char* chips[4] = {tr("Alle"), tr("Siege"), tr("Remis"), tr("Niederlagen")};
+        float cx = narrow_ ? pf.x0 : pf.x0 + searchW + 14 * s;
+        const float cy = narrow_ ? y + ImGui::GetFrameHeight() + 8 * s : y + 1 * s;
+        for (int i = 0; i < 4; ++i) {
+            const std::string id = "##rf" + std::to_string(i);
+            if (chip(id.c_str(), chips[i], gamesResultFilter_ == i, ImVec2(cx, cy), ImGui::GetFrameHeight() - 2 * s))
+                gamesResultFilter_ = i;
+            cx += chipWidth(chips[i]) + 8 * s;
+        }
+    }
+    y += ImGui::GetFrameHeight() + 12 * s + (narrow_ ? ImGui::GetFrameHeight() + 8 * s : 0.0f);
+
     std::vector<size_t> shown;
     {
-        if (savedGames_.size() > 3) {
-            const float chipW = 34 * s;
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 4 * (chipW + 2 * s) - 6 * s);
-            ImGui::InputTextWithHint("##gfilter", tr("Suchen: Gegner, Eröffnung, Datum"), gamesFilter_, sizeof(gamesFilter_));
-            const char* chips[4] = {tr("Alle"), "S", "R", "N"};
-            const char* tips[4] = {tr("Alle Partien"), tr("Nur Siege"), tr("Nur Remis"), tr("Nur Niederlagen")};
-            for (int i = 0; i < 4; ++i) {
-                ImGui::SameLine(0, i == 0 ? 6 * s : 2 * s);
-                const bool sel = gamesResultFilter_ == i;
-                ImGui::PushStyleColor(ImGuiCol_Button, sel ? alpha(c.accent, 0.22f) : alpha(c.surfaceRaised, 0.6f));
-                ImGui::PushStyleColor(ImGuiCol_Text, sel ? c.accent : c.textMuted);
-                if (ImGui::Button((std::string(chips[i]) + "##rf" + std::to_string(i)).c_str(), ImVec2(chipW, 0)))
-                    gamesResultFilter_ = i;
-                ImGui::PopStyleColor(2);
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tips[i]);
-            }
-        }
         std::string q = gamesFilter_;
         for (char& ch : q) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         for (size_t i = 0; i < savedGames_.size(); ++i) {
             const SavedGame& g = savedGames_[i];
             if (!q.empty()) {
-                std::string hay = g.white + " " + g.black + " " + displayPlayer(g.white) + " " + displayPlayer(g.black) + " " + g.opening + " " + localizedOpeningName(g.opening, true) + " " + g.date;
+                std::string hay = g.white + " " + g.black + " " + displayPlayer(g.white) + " " + displayPlayer(g.black) + " " +
+                                  g.opening + " " + localizedOpeningName(g.opening, true) + " " + g.date;
                 for (char& ch : hay) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                 if (hay.find(q) == std::string::npos) continue;
             }
@@ -185,76 +261,184 @@ void GuiApp::tabGames() {
         }
     }
 
-    // So hoch wie noetig, hoechstens gut die Haelfte: darunter bleibt Platz fuer den Export
-    const float rowsH = std::max(1.0f, static_cast<float>(shown.size())) * (58 * s + ImGui::GetStyle().ItemSpacing.y);
-    const float listH = std::min(std::max(110 * s, rowsH + 4 * s), std::max(160 * s, ImGui::GetContentRegionAvail().y * 0.52f));
-    ImGui::BeginChild("##gamelist", ImVec2(0, listH), ImGuiChildFlags_None);
-    if (savedGames_.empty()) {
-        ImGui::Dummy(ImVec2(0, 8 * s));
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(c.textMuted, "%s",
-                           tr("Noch keine Partien. Jede beendete Partie wird hier automatisch abgelegt, damit du sie später nachspielen und analysieren kannst."));
-        ImGui::PopTextWrapPos();
-    }
-    ImFont* hf = theme_.heading ? theme_.heading : ImGui::GetFont();
-    ImFont* sf = theme_.strong ? theme_.strong : ImGui::GetFont();
-    ImFont* f = ImGui::GetFont();
-    if (!savedGames_.empty() && shown.empty()) ImGui::TextColored(c.textMuted, tr("Keine Partie passt zur Suche."));
-    for (size_t i : shown) {
-        const SavedGame& g = savedGames_[i];
-        const float w = ImGui::GetContentRegionAvail().x;
-        const float h = 58 * s, pad = 8 * s;
-        const ImVec2 p0 = ImGui::GetCursorScreenPos();
-        ImGui::PushID(static_cast<int>(i));
-        const bool clicked = ImGui::InvisibleButton("##g", ImVec2(w, h));
+    // --- Tabelle ---------------------------------------------------------------------------
+    const float rowH = 58 * s;
+    const float headH = 34 * s;
+    const float tableH = headH + std::max<size_t>(shown.size(), 1) * rowH;
+    theme_.box(dl, ImVec2(pf.x0, y), ImVec2(pf.x0 + mainW, y + tableH));
+    // Handy: ohne Eroeffnung und Zuege, Datum kurz, Genauigkeit nur als Zahl
+    const float colRes = pf.x0 + pad, colPlayers = colRes + (narrow_ ? 60 : 70) * s;
+    const float colOpen = narrow_ ? -1 : pf.x0 + mainW * 0.40f, colMoves = narrow_ ? -1 : pf.x0 + mainW * 0.58f;
+    const float colAcc = narrow_ ? pf.x0 + mainW * 0.60f : pf.x0 + mainW * 0.65f;
+    const float colDate = narrow_ ? pf.x0 + mainW - pad - 10 * 8.2f * s : pf.x0 + mainW - pad - 17 * 8.2f * s;
+    auto head = [&](float x, const char* t) {
+        if (x >= 0) dl->AddText(sf, 13.5f * s, ImVec2(x, y + 9 * s), Theme::u32(c.textMuted), t);
+    };
+    head(narrow_ ? -1 : colRes, tr("Ergebnis"));
+    head(colPlayers, tr("Spieler"));
+    head(colOpen, tr("Eröffnung"));
+    head(colMoves, tr("Züge"));
+    head(colAcc, narrow_ ? "%" : tr("Genauigkeit"));
+    head(colDate, tr("Datum"));
+    dl->AddLine(ImVec2(pf.x0, y + headH), ImVec2(pf.x0 + mainW, y + headH), Theme::u32(c.ink), 1.5f * s);
+    float ry = y + headH;
+    if (savedGames_.empty() || shown.empty())
+        dl->AddText(f, 15 * s, ImVec2(colRes, ry + 18 * s), Theme::u32(c.textMuted),
+                    savedGames_.empty() ? tr("Noch keine Partien. Spiel eine Partie – sie erscheint danach hier.")
+                                        : tr("Keine Partie passt zur Suche."));
+    if (selectedGame_.empty() && !savedGames_.empty()) selectedGame_ = savedGames_.front().path;
+    for (size_t idx = 0; idx < shown.size(); ++idx) {
+        const SavedGame& g = savedGames_[shown[idx]];
+        const ImVec2 a(pf.x0 + 1.5f * s, ry), b(pf.x0 + mainW - 1.5f * s, ry + rowH);
+        ImGui::SetCursorScreenPos(a);
+        ImGui::PushID(static_cast<int>(shown[idx]));
+        const bool clicked = ImGui::InvisibleButton("##g", ImVec2(b.x - a.x, rowH));
         const bool hovered = ImGui::IsItemHovered();
+        const bool dbl = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
         ImGui::PopID();
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 p1(p0.x + w, p0.y + h);
-        const bool open = !savePath_.empty() && savePath_ == g.path;
-        if (open) {
-            dl->AddRectFilled(p0, p1, Theme::u32(alpha(c.accent, 0.10f)), 8 * s);
-            dl->AddRectFilled(ImVec2(p0.x, p0.y + 10 * s), ImVec2(p0.x + 3 * s, p1.y - 10 * s), Theme::u32(c.accent),
-                              2 * s);
-        } else if (hovered) {
-            dl->AddRectFilled(p0, p1, Theme::u32(alpha(c.surfaceRaised, 0.7f)), 8 * s);
-        }
+        const bool sel = selectedGame_ == g.path;
+        // Gewaehlte Zeile ist gelb: dunkle Schrift
+        const ImVec4 txt = sel ? c.highlightText : c.text;
+        const ImVec4 mut = sel ? ImVec4(c.highlightText.x, c.highlightText.y, c.highlightText.z, 0.7f) : c.textMuted;
+        const ImVec4 trackBg = c.bg;
+        (void)trackBg;
+        if (sel)
+            dl->AddRectFilled(a, b, Theme::u32(alpha(c.highlight, 0.8f)));
+        else if (hovered)
+            dl->AddRectFilled(a, b, Theme::u32(c.surfaceRaised));
+        if (idx + 1 < shown.size()) dl->AddLine(ImVec2(a.x, b.y), ImVec2(b.x, b.y), Theme::u32(c.border), 1.0f);
+        const float my = ry + rowH * 0.5f;
 
-        // Ergebnis-Kachel: aus deiner Sicht gefaerbt, wenn du mitgespielt hast
-        const bool youWhite = g.white == "Du", youBlack = g.black == "Du";
-        ImVec4 tone = c.textMuted;
-        std::string res = g.result == "1-0" ? "1-0" : g.result == "0-1" ? "0-1" : g.result == "1/2-1/2" ? "½" : "–";
-        if ((youWhite && g.result == "1-0") || (youBlack && g.result == "0-1")) tone = c.qBest;
-        if ((youWhite && g.result == "0-1") || (youBlack && g.result == "1-0")) tone = c.qBlunder;
-        const float tile = h - 2 * pad;
-        const ImVec2 t0(p0.x + pad, p0.y + pad), t1(t0.x + tile + 10 * s, t0.y + tile);
-        dl->AddRectFilled(t0, t1, Theme::u32(alpha(tone, 0.16f)), 6 * s);
-        const ImVec2 rsz = hf->CalcTextSizeA(18 * s, FLT_MAX, 0.0f, res.c_str());
-        dl->AddText(hf, 18 * s, ImVec2((t0.x + t1.x - rsz.x) * 0.5f, (t0.y + t1.y - rsz.y) * 0.5f), Theme::u32(tone),
-                    res.c_str());
+        // Ergebnis als Kachel, aus deiner Sicht gefaerbt
+        const bool youW = g.white == "Du", youB = g.black == "Du";
+        ImVec4 tone = c.surfaceRaised;
+        std::string res = g.result == "1/2-1/2" ? "½" : g.result.empty() || g.result == "*" ? "–" : g.result;
+        if ((youW && g.result == "1-0") || (youB && g.result == "0-1")) tone = c.qBest;
+        if ((youW && g.result == "0-1") || (youB && g.result == "1-0")) tone = c.qBlunder;
+        const ImVec2 t0(colRes, my - 17 * s), t1(colRes + 52 * s, my + 17 * s);
+        theme_.box(dl, t0, t1, tone, 1.0f);
+        const ImVec2 rs = hf->CalcTextSizeA(17 * s, FLT_MAX, 0.0f, res.c_str());
+        const bool dark = tone.x + tone.y + tone.z < 1.6f;
+        dl->AddText(hf, 17 * s, ImVec2((t0.x + t1.x - rs.x) * 0.5f, (t0.y + t1.y - rs.y) * 0.5f),
+                    dark ? IM_COL32(255, 255, 255, 255) : Theme::u32(txt), res.c_str());
 
-        const float x = t1.x + 12 * s;
-        const std::string names = (g.white.empty() ? "?" : displayPlayer(g.white)) + "  –  " +
-                                  (g.black.empty() ? "?" : displayPlayer(g.black));
-        dl->PushClipRect(ImVec2(x, p0.y), ImVec2(p1.x - 30 * s, p1.y), true);
-        dl->AddText(sf, 16.5f * s, ImVec2(x, p0.y + pad + 1 * s), Theme::u32(c.text), names.c_str());
-        std::string meta = g.date + "   " + std::to_string(g.moves) + (g.moves == 1 ? tr(" Zug") : tr(" Züge"));
-        if (!g.opening.empty()) meta += "   " + localizedOpeningName(g.opening, english());
-        dl->AddText(f, 14.5f * s, ImVec2(x, p0.y + pad + 22 * s), Theme::u32(c.textMuted), meta.c_str());
+        auto who = [&](const std::string& name, bool white, float yy) {
+            dl->AddCircleFilled(ImVec2(colPlayers + 5 * s, yy), 4.5f * s, Theme::u32(white ? c.whiteFill : c.blackFill));
+            dl->AddCircle(ImVec2(colPlayers + 5 * s, yy), 4.5f * s, Theme::u32(c.ink), 0, 1.0f * s);
+            dl->AddText(name == "Du" ? sf : f, 14.5f * s, ImVec2(colPlayers + 16 * s, yy - 9 * s),
+                        Theme::u32(txt), (name.empty() ? std::string("?") : displayPlayer(name)).c_str());
+        };
+        dl->PushClipRect(ImVec2(colPlayers, ry), ImVec2((narrow_ ? colAcc : colOpen) - 10 * s, ry + rowH), true);
+        who(g.white, true, my - 10 * s);
+        who(g.black, false, my + 10 * s);
         dl->PopClipRect();
-        if (hovered || open)
-            Theme::glyphCentered(dl, theme_.body, 20 * s, ImVec2(p1.x - 16 * s, (p0.y + p1.y) * 0.5f),
-                                 Theme::u32(open ? c.accent : c.textMuted), icon::next);
-        if (hovered) ImGui::SetTooltip(tr("Öffnen und analysieren"));
-        if (clicked) openSavedGame(g.path);
+        if (!narrow_) {
+            dl->PushClipRect(ImVec2(colOpen, ry), ImVec2(colMoves - 10 * s, ry + rowH), true);
+            dl->AddText(f, 14.5f * s, ImVec2(colOpen, my - 9 * s), Theme::u32(g.opening.empty() ? c.textMuted : c.text),
+                        g.opening.empty() ? "–" : localizedOpeningName(g.opening, english()).c_str());
+            dl->PopClipRect();
+            dl->AddText(f, 15 * s, ImVec2(colMoves, my - 9 * s), Theme::u32(txt), std::to_string(g.moves).c_str());
+        }
+        // Genauigkeit als kleiner Balken mit Zahl (Handy: nur die Zahl)
+        if (g.accuracyYou && narrow_) {
+            dl->AddText(f, 14 * s, ImVec2(colAcc, my - 9 * s), Theme::u32(txt),
+                        (std::to_string(static_cast<int>(std::lround(*g.accuracyYou))) + "%").c_str());
+        } else if (g.accuracyYou) {
+            const float bw = colDate - colAcc - 54 * s;
+            const float v = static_cast<float>(std::clamp(*g.accuracyYou, 0.0, 100.0)) / 100.0f;
+            const ImVec2 b0(colAcc, my - 4 * s), b1(colAcc + bw, my + 4 * s);
+            dl->AddRectFilled(b0, ImVec2(b0.x + bw * v, b1.y),
+                              Theme::u32(*g.accuracyYou >= 85 ? c.qBest : *g.accuracyYou >= 70 ? c.qInaccuracy : c.qMistake));
+            dl->AddRect(b0, b1, Theme::u32(c.ink), 0.0f, 0, 1.0f * s);
+            dl->AddText(f, 14 * s, ImVec2(b1.x + 8 * s, my - 9 * s), Theme::u32(txt),
+                        (std::to_string(static_cast<int>(std::lround(*g.accuracyYou))) + "%").c_str());
+        } else {
+            dl->AddText(f, 15 * s, ImVec2(colAcc, my - 9 * s), Theme::u32(mut), "–");
+        }
+        dl->AddText(f, 14 * s, ImVec2(colDate, my - 9 * s), Theme::u32(mut), (narrow_ ? g.date.substr(0, 10) : g.date).c_str());
+        if (clicked) selectedGame_ = g.path;
+        if (clicked && narrow_) openSavedGame(g.path);  // Handy: Antippen oeffnet direkt (kein Doppelklick)
+        if (dbl) openSavedGame(g.path);
+        ry += rowH;
     }
-    ImGui::EndChild();
+    y += tableH + gap;
 
-    // --- Diese Partie ---------------------------------------------------------------
-    tabExport();
-    ImGui::EndChild();
+    // --- Rechts: Vorschau der gewaehlten Partie, Import, Export ------------------------------
+    {
+        const float sx = narrow_ ? pf.x0 : pf.x0 + mainW + gap;
+        float sy = narrow_ ? y : pf.y;
+        const SavedGame* sel = nullptr;
+        for (const SavedGame& g : savedGames_)
+            if (g.path == selectedGame_) sel = &g;
+        const float board = narrow_ ? std::min(sideW - 2 * pad, 300 * s) : sideW - 2 * pad;
+        const float h = pad + board + 120 * s + 52 * s + pad;
+        theme_.box(dl, ImVec2(sx, sy), ImVec2(sx + sideW, sy + h));
+        if (sel) {
+            const std::string key = sel->path.string();
+            auto it = gamePosCache_.find(key);
+            if (it == gamePosCache_.end()) {
+                std::optional<Position> pos;
+                if (const auto rec = parsePgn(readFile(sel->path)))
+                    try {
+                        pos = gameFromPgn(*rec).position();
+                    } catch (const std::exception&) {
+                    }
+                it = gamePosCache_.emplace(key, pos ? *pos : Game().position()).first;
+            }
+            drawMiniBoard(dl, it->second, ImVec2(sx + pad, sy + pad), board);
+            float ty = sy + pad + board + 14 * s;
+            const std::string names = displayPlayer(sel->white) + "  –  " + displayPlayer(sel->black);
+            dl->PushClipRect(ImVec2(sx, sy), ImVec2(sx + sideW - pad, sy + h), true);
+            dl->AddText(sf, 17 * s, ImVec2(sx + pad, ty), Theme::u32(c.text), names.c_str());
+            ty += 26 * s;
+            const std::string res = (sel->result.empty() ? std::string("*") : sel->result) + "   " + std::to_string(sel->moves) +
+                                    (sel->moves == 1 ? tr(" Zug") : tr(" Züge"));
+            dl->AddText(hf, 18 * s, ImVec2(sx + pad, ty), Theme::u32(c.text), res.c_str());
+            ty += 28 * s;
+            if (!sel->opening.empty())
+                dl->AddText(f, 14.5f * s, ImVec2(sx + pad, ty), Theme::u32(c.textMuted), localizedOpeningName(sel->opening, english()).c_str());
+            ty += 22 * s;
+            dl->AddText(f, 14.5f * s, ImVec2(sx + pad, ty), Theme::u32(c.textMuted), sel->date.c_str());
+            dl->PopClipRect();
+            ImGui::SetCursorScreenPos(ImVec2(sx + pad, sy + h - pad - 46 * s));
+            ImGui::PushFont(theme_.strong, 0.0f);
+            if (primaryButton((std::string(icon::analysis) + "  " + tr("Öffnen und analysieren")).c_str(), ImVec2(board, 46 * s)))
+                openSavedGame(sel->path);
+            ImGui::PopFont();
+        } else {
+            dl->AddText(f, 15 * s, ImVec2(sx + pad, sy + pad), Theme::u32(c.textMuted), tr("Wähle links eine Partie."));
+        }
+        sy += h + gap;
+
+        // Import und Ordner
+        ImGui::SetCursorScreenPos(ImVec2(sx, sy));
+        const float half = (sideW - 8 * s) / 2;
+        if (ImGui::Button((std::string(icon::upload) + "  " + tr("PGN einfügen")).c_str(), ImVec2(half, 40 * s))) {
+            if (char* clip = SDL_GetClipboardText()) {
+                openPgn(clip, {});
+                SDL_free(clip);
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("PGN aus der Zwischenablage öffnen"));
+        ImGui::SameLine(0, 8 * s);
+        if (ImGui::Button((std::string(icon::folder) + "  " + tr("Ordner")).c_str(), ImVec2(half, 40 * s))) {
+            const std::string url = "file:///" + env::gamesDir().generic_string();
+            SDL_OpenURL(url.c_str());
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Ordner im Explorer öffnen"));
+        sy += 40 * s + gap;
+
+        // Export der aktuellen Partie
+        ImGui::SetCursorScreenPos(ImVec2(sx, sy));
+        ImGui::BeginChild("##export", ImVec2(sideW, 330 * s), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+        tabExport();
+        ImGui::EndChild();
+        y = std::max(y, sy + 330 * s + gap);
+    }
+    (void)listTop;
+    pf.y = y;
+    pageEnd(pf);
 }
-
 void GuiApp::tabExport() {
     const Palette& c = theme_.p();
     const float s = theme_.scale;

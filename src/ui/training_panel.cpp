@@ -239,6 +239,7 @@ void GuiApp::drillMove(const Move& m) {
             playSound(clean ? Sound::Kind::Correct : Sound::Kind::Move);
             if (d.puzzle >= 0 && d.puzzle < static_cast<int>(training_.puzzles.size())) {
                 schedule(training_.puzzles[static_cast<size_t>(d.puzzle)], clean, nowSeconds());
+                recordPuzzleResult(training_, clean, env::timestamp().substr(0, 10));
                 d.feedback = clean ? tr("Richtig! Diese Aufgabe kommt in ein paar Tagen wieder.")
                                    : tr("Geschafft – sie kommt bald noch einmal, bis sie sitzt.");
             } else if (d.opening >= 0) {
@@ -329,17 +330,25 @@ void GuiApp::drawDrillBoard() {
     const ImVec2 bmin = board_.boardMin(), bmax = board_.boardMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImFont* hf = theme_.heading ? theme_.heading : ImGui::GetFont();
-    const ImVec2 tsz = hf->CalcTextSizeA(21 * s, FLT_MAX, 0.0f, d.title.c_str());
     Theme::glyphCentered(dl, theme_.body, 22 * s, ImVec2(bmin.x + 11 * s, bmin.y - gap - barH * 0.5f),
                          Theme::u32(c.accent), d.opening >= 0 ? icon::book : icon::training);
-    dl->AddText(hf, 21 * s, ImVec2(bmin.x + 30 * s, bmin.y - gap - barH * 0.5f - tsz.y * 0.5f), Theme::u32(c.text),
-                d.title.c_str());
+    // Fortschritt rechts; der Titel bekommt den Rest (wird bei Bedarf kleiner und notfalls abgeschnitten)
+    float progW = 0;
     if (d.opening >= 0) {
         const std::string prog = std::to_string(d.index) + " / " + std::to_string(d.line.size());
         const ImVec2 psz = hf->CalcTextSizeA(18 * s, FLT_MAX, 0.0f, prog.c_str());
         dl->AddText(hf, 18 * s, ImVec2(bmax.x - psz.x, bmin.y - gap - barH * 0.5f - psz.y * 0.5f),
                     Theme::u32(c.textMuted), prog.c_str());
+        progW = psz.x + 12 * s;
     }
+    const float titleW = bmax.x - progW - (bmin.x + 30 * s);
+    float titleSize = 21 * s;
+    while (titleSize > 15 * s && hf->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, d.title.c_str()).x > titleW) titleSize -= 1 * s;
+    const ImVec2 tsz = hf->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, d.title.c_str());
+    dl->PushClipRect(ImVec2(bmin.x + 30 * s, bmin.y - gap - barH), ImVec2(bmin.x + 30 * s + titleW, bmin.y), true);
+    dl->AddText(hf, titleSize, ImVec2(bmin.x + 30 * s, bmin.y - gap - barH * 0.5f - tsz.y * 0.5f), Theme::u32(c.text),
+                d.title.c_str());
+    dl->PopClipRect();
     const float y = bmax.y + gap + barH * 0.5f;
     const ImVec4 fbCol = d.done ? c.qBest : (d.flash && !d.flashGood && now < d.flashUntil + 2.0) ? c.qMistake : c.textMuted;
     std::string line = d.feedback;
@@ -358,12 +367,13 @@ void GuiApp::panelTraining() {
     const float s = theme_.scale;
     const float w = ImGui::GetContentRegionAvail().x / 2;
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, ImGui::GetStyle().ItemSpacing.y));
-    if (iconTab(icon::training, tr("Aufgaben"), trainTab_ == 0, w) && trainTab_ != 0) {
+    // Ein Klick auf einen Reiter fuehrt zurueck zur Uebersicht (ganze Seite ohne Brett)
+    if (iconTab(icon::training, tr("Aufgaben"), trainTab_ == 0, w)) {
         trainTab_ = 0;
         drill_.reset();
     }
     ImGui::SameLine();
-    if (iconTab(icon::book, tr("Eröffnungen"), trainTab_ == 1, w) && trainTab_ != 1) {
+    if (iconTab(icon::book, tr("Eröffnungen"), trainTab_ == 1, w)) {
         trainTab_ = 1;
         drill_.reset();
     }
@@ -449,7 +459,7 @@ void GuiApp::panelTraining() {
             ImGui::EndDisabled();
             ImGui::PopStyleColor();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip(tr("Stockfish wertet deine älteren Partien aus; jeder Fehler wird zur Aufgabe. Jede Partie wird nur einmal ausgewertet."));
+                ImGui::SetTooltip("%s", tr("Stockfish wertet deine älteren Partien aus; jeder Fehler wird zur Aufgabe. Jede Partie wird nur einmal ausgewertet."));
         }
 
         // Fehlerarten: was passiert dir am haeufigsten?
@@ -464,9 +474,9 @@ void GuiApp::panelTraining() {
                 const ImVec2 p0 = ImGui::GetCursorScreenPos();
                 const float frac = static_cast<float>(n) / static_cast<float>(sorted.front().second);
                 dl->AddRectFilled(ImVec2(p0.x, p0.y + 22 * s), ImVec2(p0.x + fullW, p0.y + 26 * s),
-                                  Theme::u32(alpha(c.surfaceRaised, 1.0f)), 2 * s);
+                                  Theme::u32(alpha(c.surfaceRaised, 1.0f)), 0.0f);
                 dl->AddRectFilled(ImVec2(p0.x, p0.y + 22 * s), ImVec2(p0.x + fullW * frac, p0.y + 26 * s),
-                                  Theme::u32(c.qMistake), 2 * s);
+                                  Theme::u32(c.qMistake), 0.0f);
                 dl->AddText(ImGui::GetFont(), 16 * s, p0, Theme::u32(c.text), tr(name).c_str());
                 const std::string cnt = std::to_string(n) + "×";
                 const float cw = ImGui::GetFont()->CalcTextSizeA(16 * s, FLT_MAX, 0.0f, cnt.c_str()).x;
@@ -554,11 +564,11 @@ void GuiApp::panelTraining() {
                 const bool hovered = ImGui::IsItemHovered();
                 ImGui::PopID();
                 ImDrawList* ldl = ImGui::GetWindowDrawList();
-                if (hovered) ldl->AddRectFilled(p0, ImVec2(p0.x + rw, p0.y + rh), Theme::u32(alpha(c.surfaceRaised, 0.7f)), 8 * s);
+                if (hovered) ldl->AddRectFilled(p0, ImVec2(p0.x + rw, p0.y + rh), Theme::u32(alpha(c.surfaceRaised, 0.7f)), 0.0f);
                 // Farbe als kleine Scheibe
                 const ImVec2 disc(p0.x + 14 * s, p0.y + rh * 0.5f);
                 ldl->AddCircleFilled(disc, 7 * s, Theme::u32(o.forBlack ? c.blackFill : c.whiteFill));
-                ldl->AddCircle(disc, 7 * s, Theme::u32(c.textMuted, 0.7f), 0, 1.2f * s);
+                ldl->AddCircle(disc, 7 * s, Theme::u32(c.ink), 0, 1.2f * s);
                 ldl->PushClipRect(p0, ImVec2(p0.x + rw - 8 * s, p0.y + rh), true);
                 ldl->AddText(theme_.strong, 16 * s, ImVec2(p0.x + 30 * s, p0.y + 5 * s), Theme::u32(c.text), o.displayName(english()).c_str());
                 std::string meta = std::to_string((o.moves.size() + 1) / 2) + tr(" Züge");
@@ -573,6 +583,7 @@ void GuiApp::panelTraining() {
             ImGui::EndChild();
         }
     }
+    touchScroll();  // Handy: Wischen scrollt
     ImGui::EndChild();
 }
 

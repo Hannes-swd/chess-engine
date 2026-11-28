@@ -74,12 +74,18 @@ struct BotProfile {
 //  - depth: so viele Halbzuege schaut er voraus (Taktiken dahinter sieht er nicht)
 //  - candidates: aus so vielen Zuegen waehlt er
 //  - temperature: wie stark er schwaechere Kandidaten in Betracht zieht (Centipawns; hoch = oft daneben)
-//  - blunder: Wahrscheinlichkeit fuer einen echten Aussetzer (ein beliebiger Zug)
+//  - tau: dasselbe in Gewinnchance (0..1). Die Wahl laeuft ueber die Gewinnchance, nicht ueber Centipawns:
+//    Wer weit vorne steht, merkt kaum, dass ein Zug eine Figur kostet – schwache Spieler geben dann
+//    Material zurueck, statt fehlerfrei zu verwerten.
+//  - blunder: Wahrscheinlichkeit fuer einen echten Aussetzer (ein Zug, der Material oder mehr kostet)
+//  - allMoves: alle Zuege bewerten lassen (nicht nur die besten), damit Aussetzer echte Fehler sind
 struct StrengthModel {
     int depth = 1;
     int candidates = 8;
     double temperature = 100;
+    double tau = 0.1;
     double blunder = 0;
+    bool allMoves = true;
 };
 StrengthModel strengthModel(int elo);
 

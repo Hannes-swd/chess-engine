@@ -91,6 +91,38 @@ TEST_CASE(puzzles_from_own_mistakes_and_schedule) {
     CHECK_EQ(back.puzzles.front().failed, 1);
     CHECK_EQ(back.puzzles.front().theme, data.puzzles.front().theme);
     CHECK_EQ(back.openingRuns["Italienische Partie"], 3);
+
+    // Tagesverlauf
+    recordPuzzleResult(data, true, "2026-11-27");
+    recordPuzzleResult(data, false, "2026-11-27");
+    CHECK_EQ(data.solvedOn["2026-11-27"], 1);
+    CHECK_EQ(data.failedOn["2026-11-27"], 1);
+    TrainingData back2;
+    CHECK(trainingFromJson(trainingToJson(data), back2));
+    CHECK_EQ(back2.solvedOn["2026-11-27"], 1);
+    CHECK_EQ(back2.failedOn["2026-11-27"], 1);
+    CHECK(back2.learnedOn.count("2026-11-27") == 1);
+}
+
+TEST_CASE(ply_facts_and_think_time) {
+    CHECK_EQ(emtComment(5200), std::string("[%emt 0:00:05.2]"));
+    CHECK_EQ(emtComment(3725000), std::string("[%emt 1:02:05.0]"));
+    const auto rec = parsePgn(
+        "[White \"Du\"]\n[Black \"Bot\"]\n\n"
+        "1. f3 {[%eval -0.60] Ungenau [%emt 0:00:04.5]} 1... e5 {[%emt 0:01:02.0]} "
+        "2. g4 {[%eval #-1] Patzer – besser: Nc3} *");
+    CHECK(rec.has_value());
+    const auto facts = plyFactsFromComments(*rec);
+    CHECK_EQ(facts.size(), size_t{3});
+    CHECK_EQ(facts[0].thinkMs, 4500);
+    CHECK_EQ(facts[1].thinkMs, 62000);
+    CHECK_EQ(facts[2].thinkMs, -1);
+    CHECK_EQ(facts[0].quality, static_cast<int>(MoveQuality::Inaccuracy));
+    CHECK_EQ(facts[2].quality, static_cast<int>(MoveQuality::Blunder));
+    CHECK(facts[0].mover == Color::White && facts[1].mover == Color::Black);
+    CHECK(facts[0].accuracy.has_value() && !facts[1].accuracy.has_value());
+    // Mit [%emt] am Ende zaehlen die Kategorien weiter richtig
+    CHECK_EQ(qualityCountsFromComments(*rec, Color::White)[static_cast<size_t>(MoveQuality::Inaccuracy)], 1);
 }
 
 TEST_CASE(stats_from_pgn_comments) {

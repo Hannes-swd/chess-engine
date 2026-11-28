@@ -1,5 +1,7 @@
 # Plugins schreiben
 
+[English version](PLUGINS.en.md)
+
 Plugins ändern die Regeln innerhalb des Spiels: Brettgröße, neue Figuren, Startaufstellung, welche Züge
 erlaubt sind, was nach einem Zug passiert und wer gewinnt. Sie sind in **Lua 5.4** geschrieben.
 
@@ -21,7 +23,7 @@ Ohne `vorschau.png` zeigt die Detailseite die echte Startstellung des Plugins al
 andere Dateinamen lassen sich in plugin.json mit `"icon"` und `"preview"` angeben.
 
 Beim ersten Start kopiert das Programm die mitgelieferten Beispiele einmal in diesen Ordner. Die Liste im
-Bereich **Plugins** zeigt genau, was dort liegt: Ordner hineinlegen und „Neu einlesen“ klicken, oder einen
+Bereich **Plugins** zeigt genau, was dort liegt: Ordner hineinlegen und auf „Plugins neu einlesen“ (Kreispfeil) klicken, oder einen
 Ordner löschen, dann verschwindet das Plugin. Gelöschte Beispiele werden nicht wieder angelegt (das merkt
 sich die Datei `.beispiele`).
 
@@ -239,7 +241,7 @@ Plugins laufen abgeschottet:
 - kein Zugriff auf Dateien, Programme, Netzwerk oder Betriebssystem (`io`, `os`, `require`, `load` fehlen),
 - höchstens 64 MB Speicher und eine Rechenzeit-Grenze pro Aufruf (Endlosschleifen brechen ab),
 - Fehler stoppen nur den jeweiligen Aufruf; sie erscheinen im Bereich **Plugins** unter
-  „Laufende Partie“, ebenso Ausgaben von `print(...)`.
+  „Meldungen der laufenden Partie“, ebenso Ausgaben von `print(...)`.
 
 Verfügbar sind `string`, `table`, `math` und `utf8` aus der Lua-Standardbibliothek.
 

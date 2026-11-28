@@ -46,22 +46,28 @@ bool GuiApp::iconButton(const char* id, const char* glyph, const char* tooltip, 
     const float h = 22.0f * s + 2 * ImGui::GetStyle().FramePadding.y;
     const ImVec2 size(width > 0 ? width : h, h);
     // Textfarbe vor dem Push lesen: Aufrufer duerfen sie mit ImGuiCol_Text einfaerben
-    const ImVec4 fg = !enabled ? alpha(c.textMuted, 0.45f) : active ? c.accent : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    const ImVec4 fg = !enabled ? alpha(c.textMuted, 0.45f) : active ? c.accentText : ImGui::GetStyleColorVec4(ImGuiCol_Text);
 
     ImGui::PushID(id);
     ImGui::BeginDisabled(!enabled);
-    ImGui::PushStyleColor(ImGuiCol_Button, active ? alpha(c.accent, 0.22f) : ImGui::GetStyleColorVec4(ImGuiCol_Button));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, alpha(c.accent, active ? 0.30f : 0.16f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, alpha(c.accent, 0.35f));
+    ImGui::PushStyleColor(ImGuiCol_Button, active ? c.accent : ImGui::GetStyleColorVec4(ImGuiCol_Button));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? c.accent : c.surfaceRaised);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, c.highlight);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, active ? 1.0f : 0.0f);  // Icon-Knoepfe ohne Kasten
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const bool clicked = ImGui::Button("##icon", size);
+    ImGui::PopStyleVar();
     ImGui::PopStyleColor(3);
     ImGui::EndDisabled();
     // Icon exakt mittig (am Glyphen gemessen, nicht an der Zeilenhoehe)
     Theme::glyphCentered(ImGui::GetWindowDrawList(), theme_.body ? theme_.body : ImGui::GetFont(), 22.0f * s,
                          ImVec2(p0.x + size.x * 0.5f, p0.y + size.y * 0.5f), Theme::u32(fg), glyph);
-    if (tooltip && *tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    if (tooltip && *tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        // Aufrufer faerben das Symbol manchmal ein (z. B. dunkel auf gelbem Band): der Tooltip bekommt die normale Textfarbe
+        ImGui::PushStyleColor(ImGuiCol_Text, c.text);
         ImGui::SetTooltip("%s", tooltip);
+        ImGui::PopStyleColor();
+    }
     ImGui::PopID();
     return clicked;
 }
@@ -78,23 +84,23 @@ bool GuiApp::navItem(const char* glyph, const char* label, bool active, float wi
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p1(p0.x + width, p0.y + h);
-    if (active || hovered)
-        dl->AddRectFilled(ImVec2(p0.x + 8 * s, p0.y + 3 * s), ImVec2(p1.x - 8 * s, p1.y - 3 * s),
-                          Theme::u32(active ? alpha(c.accent, 0.16f) : c.surfaceRaised), 8 * s);
+    // Aktiv: orange Kachel mit Tinten-Kontur (wie ein gewaehlter Filter-Chip), Hover: leicht abgesetzt
+    const ImVec2 a(p0.x + 10 * s, p0.y + 4 * s), b(p1.x - 10 * s, p1.y - 4 * s);
     if (active)
-        dl->AddRectFilled(ImVec2(p0.x + 2 * s, p0.y + 12 * s), ImVec2(p0.x + 5 * s, p1.y - 12 * s),
-                          Theme::u32(c.accent), 2 * s);
+        theme_.box(dl, a, b, c.accent, 1.5f);
+    else if (hovered)
+        dl->AddRectFilled(a, b, Theme::u32(c.surfaceRaised));
 
     const bool expanded = settings_.sidebarExpanded;
     const float midY = p0.y + h * 0.5f;
-    const float iconX = expanded ? p0.x + 34 * s : p0.x + width * 0.5f;
-    Theme::glyphCentered(dl, theme_.body, 24.0f * s, ImVec2(iconX, midY), Theme::u32(active ? c.accent : c.textMuted),
-                         glyph);
+    const float iconX = expanded ? p0.x + 36 * s : p0.x + width * 0.5f;
+    const ImU32 fg = Theme::u32(active ? c.accentText : hovered ? c.text : c.textMuted);
+    Theme::glyphCentered(dl, theme_.body, 24.0f * s, ImVec2(iconX, midY), fg, glyph);
     if (expanded) {
         ImFont* f = theme_.strong ? theme_.strong : ImGui::GetFont();
-        const float fs = 17.0f * s;
+        const float fs = 16.0f * s;
         const ImVec2 lsz = f->CalcTextSizeA(fs, FLT_MAX, 0.0f, label);
-        dl->AddText(f, fs, ImVec2(p0.x + 60 * s, midY - lsz.y * 0.5f), Theme::u32(active ? c.text : c.textMuted), label);
+        dl->AddText(f, fs, ImVec2(p0.x + 60 * s, midY - lsz.y * 0.5f), active ? fg : Theme::u32(c.text), label);
     } else if (hovered) {
         ImGui::SetTooltip("%s", label);
     }
@@ -104,40 +110,47 @@ bool GuiApp::navItem(const char* glyph, const char* label, bool active, float wi
 bool GuiApp::iconTab(const char* glyph, const char* label, bool active, float width) {
     const Palette& c = theme_.p();
     const float s = theme_.scale;
-    const float h = 60.0f * s;
+    const float h = (narrow_ ? 46.0f : 60.0f) * s;  // Handy: flacher, Symbol neben dem Text
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::PushID(label);
     const bool clicked = ImGui::InvisibleButton("##tab", ImVec2(width, h));
     const bool hovered = ImGui::IsItemHovered();
     ImGui::PopID();
 
+    // Reiter als Segmente einer Leiste: gewaehlt = orange gefuellt, alle mit Tinten-Kontur
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (hovered && !active) dl->AddRectFilled(p0, ImVec2(p0.x + width, p0.y + h), Theme::u32(c.surfaceRaised), 8 * s);
-    const ImU32 col = Theme::u32(active ? c.accent : c.textMuted);
-    Theme::glyphCentered(dl, theme_.body, 24.0f * s, ImVec2(p0.x + width * 0.5f, p0.y + 20 * s), col, glyph);
+    const ImVec2 p1(p0.x + width, p0.y + h - 6 * s);
+    theme_.box(dl, p0, p1, active ? c.accent : hovered ? c.surfaceRaised : c.surface, 1.5f);
+    const ImU32 col = Theme::u32(active ? c.accentText : c.text);
     ImFont* f = theme_.strong ? theme_.strong : ImGui::GetFont();
-    const float fs = 15.0f * s;
+    const float fs = 14.5f * s;
     const ImVec2 lsz = f->CalcTextSizeA(fs, FLT_MAX, 0.0f, label);
-    dl->AddText(f, fs, ImVec2(p0.x + (width - lsz.x) * 0.5f, p0.y + 36 * s), Theme::u32(active ? c.text : c.textMuted),
-                label);
-    if (active)
-        dl->AddRectFilled(ImVec2(p0.x + width * 0.3f, p0.y + h - 3 * s), ImVec2(p0.x + width * 0.7f, p0.y + h),
-                          Theme::u32(c.accent), 2 * s);
+    if (narrow_) {
+        const float total = 22 * s + 8 * s + lsz.x, x = p0.x + (width - total) * 0.5f, mid = p0.y + (h - 6 * s) * 0.5f;
+        Theme::glyphCentered(dl, theme_.body, 22.0f * s, ImVec2(x + 11 * s, mid), col, glyph);
+        dl->AddText(f, fs, ImVec2(x + 30 * s, mid - lsz.y * 0.5f), col, label);
+        return clicked;
+    }
+    Theme::glyphCentered(dl, theme_.body, 22.0f * s, ImVec2(p0.x + width * 0.5f, p0.y + 17 * s), col, glyph);
+    dl->AddText(f, fs, ImVec2(p0.x + (width - lsz.x) * 0.5f, p0.y + 32 * s), col, label);
     return clicked;
 }
 
 void GuiApp::panelHeader(const char* glyph, const char* title) {
     const float s = theme_.scale;
+    // Titel links, darunter eine Tinten-Linie ueber die ganze Breite (wie ein Seitenkopf)
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const float h = 30.0f * s;
+    const float h = 34.0f * s;
+    const float w = ImGui::GetContentRegionAvail().x;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    Theme::glyphCentered(dl, theme_.body, 24.0f * s, ImVec2(p0.x + 12 * s, p0.y + h * 0.5f), Theme::u32(theme_.p().accent),
+    Theme::glyphCentered(dl, theme_.body, 24.0f * s, ImVec2(p0.x + 12 * s, p0.y + h * 0.5f), Theme::u32(theme_.p().text),
                          glyph);
     ImFont* f = theme_.heading ? theme_.heading : ImGui::GetFont();
-    const float fs = 24.0f * s;
+    const float fs = 23.0f * s;
     const ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0.0f, title);
     dl->AddText(f, fs, ImVec2(p0.x + 34 * s, p0.y + (h - ts.y) * 0.5f), Theme::u32(theme_.p().text), title);
-    ImGui::Dummy(ImVec2(0, h + 6 * s));
+    dl->AddLine(ImVec2(p0.x, p0.y + h + 4 * s), ImVec2(p0.x + w, p0.y + h + 4 * s), Theme::u32(theme_.p().ink), 1.5f * s);
+    ImGui::Dummy(ImVec2(0, h + 12 * s));
 }
 
 // ===========================================================================
@@ -151,7 +164,7 @@ void GuiApp::drawTopBar(float height) {
     const ImVec2 wp = ImGui::GetWindowPos();
     const float W = ImGui::GetWindowWidth();
     const float midY = wp.y + height * 0.5f;
-    dl->AddLine(ImVec2(wp.x, wp.y + height - 1), ImVec2(wp.x + W, wp.y + height - 1), Theme::u32(c.border));
+    dl->AddLine(ImVec2(wp.x, wp.y + height - 1), ImVec2(wp.x + W, wp.y + height - 1), Theme::u32(c.ink), 1.5f * s);
 
     const float btn = 22.0f * s + 2 * ImGui::GetStyle().FramePadding.y;  // Hoehe der Icon-Knoepfe
     const float btnY = (height - btn) * 0.5f;
@@ -179,12 +192,19 @@ void GuiApp::drawTopBar(float height) {
         saveSettings();
     }
     x += btn + 14 * s;
+    // Logo zwischen zwei senkrechten Linien, Serifen-Versalien (wie ein Buchtitel)
+    auto rule = [&](float xx) { dl->AddLine(ImVec2(wp.x + xx, wp.y), ImVec2(wp.x + xx, wp.y + height), Theme::u32(c.ink), 1.5f * s); };
+    rule(x);
+    x += 20 * s;
     if (theme_.pieces) {
-        Theme::glyphCentered(dl, theme_.pieces, 30 * s, ImVec2(wp.x + x + 12 * s, midY), Theme::u32(c.accent),
+        Theme::glyphCentered(dl, theme_.pieces, 28 * s, ImVec2(wp.x + x + 11 * s, midY), Theme::u32(c.accent),
                              "\xE2\x99\x9E");
         x += 30 * s;
     }
-    x += textAt(x, hf, 23 * s, Theme::u32(c.text), "ChessEngine") + 40 * s;
+    ImFont* logo = theme_.display ? theme_.display : hf;
+    x += textAt(x, logo, 24 * s, Theme::u32(c.text), "CHESSENGINE") + 20 * s;
+    rule(x);
+    x += 22 * s;
 
     // --- Mitte: Status der Partie ----------------------------------------------
     const GameOutcome out = game_.outcome();
@@ -214,7 +234,7 @@ void GuiApp::drawTopBar(float height) {
         // Farbscheibe der Seite am Zug
         const bool white = game_.position().sideToMove() == Color::White;
         dl->AddCircleFilled(ImVec2(wp.x + x + 8 * s, midY), 8 * s, Theme::u32(white ? c.whiteFill : c.blackFill));
-        dl->AddCircle(ImVec2(wp.x + x + 8 * s, midY), 8 * s, Theme::u32(c.textMuted), 0, 1.2f * s);
+        dl->AddCircle(ImVec2(wp.x + x + 8 * s, midY), 8 * s, Theme::u32(c.ink), 0, 1.3f * s);
         x += 24 * s;
     }
     x += textAt(x, sf, fs, stateCol, state.c_str()) + 26 * s;
@@ -305,7 +325,7 @@ void GuiApp::drawNav(float width) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();
     const float H = ImGui::GetWindowHeight();
-    dl->AddLine(ImVec2(wp.x + width - 1, wp.y), ImVec2(wp.x + width - 1, wp.y + H), Theme::u32(c.border));
+    dl->AddLine(ImVec2(wp.x + width - 1, wp.y), ImVec2(wp.x + width - 1, wp.y + H), Theme::u32(c.ink), 1.5f * s);
 
     struct Item {
         Mode mode;
@@ -354,27 +374,15 @@ void GuiApp::drawRightPanel() {
             panelHeader(icon::analysis, tr("Analyse"));
             tabAnalysis();
             break;
-        case Mode::Bots: panelBots(); break;
-        case Mode::Games:
-            panelHeader(icon::games, tr("Partien"));
-            tabGames();
-            break;
         case Mode::Training:
             panelHeader(icon::training, tr("Training"));
             panelTraining();
-            break;
-        case Mode::Stats:
-            panelHeader(icon::stats, tr("Statistik"));
-            panelStats();
             break;
         case Mode::Plugins:
             panelHeader(icon::plugin, tr("Plugins"));
             panelPlugins();
             break;
-        case Mode::Settings:
-            panelHeader(icon::settings, tr("Einstellungen"));
-            tabSettings();
-            break;
+        default: break;  // die uebrigen Bereiche sind ganze Seiten (pages.cpp)
     }
     ImGui::EndChild();
 
@@ -385,6 +393,14 @@ void GuiApp::drawRightPanel() {
 
 void GuiApp::panelPlay() {
     const float s = theme_.scale;
+    if (narrow_ && playTab_ == 1) {
+        // Handy, laufende Partie: kein Reiter-Balken (kostet Platz fuer die Zuege), nur ein kleiner Knopf
+        const float btnW = ImGui::CalcTextSize((std::string(icon::add) + "  " + tr("Neue Partie")).c_str()).x + 24 * s;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - btnW);
+        if (ImGui::Button((std::string(icon::add) + "  " + tr("Neue Partie")).c_str(), ImVec2(btnW, 34 * s))) playTab_ = 0;
+        playMoves();
+        return;
+    }
     const float w = ImGui::GetContentRegionAvail().x / 2;
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, ImGui::GetStyle().ItemSpacing.y));
     if (iconTab(icon::add, tr("Neue Partie"), playTab_ == 0, w)) playTab_ = 0;
@@ -407,17 +423,19 @@ void GuiApp::panelPlay() {
 
 void GuiApp::sectionTitle(const char* text) {
     const float s = theme_.scale;
-    ImGui::Dummy(ImVec2(0, 6 * s));
+    ImGui::Dummy(ImVec2(0, 8 * s));
     ImGui::PushFont(theme_.strong, 16.0f);
-    ImGui::TextColored(theme_.p().textMuted, "%s", text);
+    ImGui::TextColored(theme_.p().text, "%s", text);
     ImGui::PopFont();
 }
 
 bool GuiApp::toggleRow(const char* label, bool* value, const char* help, float indent) {
     const Palette& c = theme_.p();
     const float s = theme_.scale;
-    const float h = 38.0f * s;
     const float w = ImGui::GetContentRegionAvail().x;
+    // Lange Texte umbrechen statt in den Schalter zu laufen: Zeile waechst mit
+    const float labelW = w - 42 * s - 24 * s - indent;
+    const float h = std::max(38.0f * s, ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, labelW, label).y + 16 * s);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::PushID(label);
     const bool clicked = ImGui::InvisibleButton("##toggle", ImVec2(w, h));
@@ -426,21 +444,26 @@ bool GuiApp::toggleRow(const char* label, bool* value, const char* help, float i
     if (clicked) *value = !*value;
 
     // GetColorU32 beruecksichtigt die Transparenz von BeginDisabled
+    // Zeile mit Haarlinie darunter (wie eine Liste), Text links, eckiger Schalter rechts
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (hovered) dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), ImGui::GetColorU32(alpha(c.surfaceRaised, 0.7f)), 6 * s);
+    if (hovered) dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), ImGui::GetColorU32(alpha(c.surfaceRaised, 0.7f)));
+    dl->AddLine(ImVec2(p0.x + indent, p0.y + h), ImVec2(p0.x + w, p0.y + h), ImGui::GetColorU32(c.border), 1.0f);
     const float midY = p0.y + h * 0.5f;
     ImFont* f = ImGui::GetFont();
     const float fs = ImGui::GetFontSize();
-    const float textH = f->CalcTextSizeA(fs, FLT_MAX, 0.0f, label).y;
-    dl->AddText(f, fs, ImVec2(p0.x + 8 * s + indent, midY - textH * 0.5f), ImGui::GetColorU32(c.text), label);
+    const float tw = 42 * s, th = 22 * s;
+    const float textW = w - tw - 24 * s - indent;
+    const ImVec2 tsz = f->CalcTextSizeA(fs, FLT_MAX, textW, label);
+    dl->AddText(f, fs, ImVec2(p0.x + 8 * s + indent, midY - tsz.y * 0.5f), ImGui::GetColorU32(c.text), label, nullptr,
+                textW);
 
-    // Schalter rechts: Spur + Knopf
-    const float tw = 40 * s, th = 22 * s;
-    const ImVec2 t0(p0.x + w - tw - 8 * s, midY - th * 0.5f);
-    dl->AddRectFilled(t0, ImVec2(t0.x + tw, t0.y + th), ImGui::GetColorU32(*value ? c.accent : c.border), th * 0.5f);
-    const float kr = th * 0.5f - 3 * s;
-    const ImVec2 knob(*value ? t0.x + tw - th * 0.5f : t0.x + th * 0.5f, midY);
-    dl->AddCircleFilled(knob, kr, ImGui::GetColorU32(*value ? c.accentText : c.textMuted));
+    // Schalter rechts: Spur mit Kontur, quadratischer Knopf
+    const ImVec2 t0(p0.x + w - tw - 8 * s, midY - th * 0.5f), t1(t0.x + tw, t0.y + th);
+    dl->AddRectFilled(t0, t1, ImGui::GetColorU32(*value ? c.accent : c.surface));
+    dl->AddRect(t0, t1, ImGui::GetColorU32(c.ink), 0.0f, 0, 1.5f * s);
+    const float kw = th - 8 * s;
+    const ImVec2 k0(*value ? t1.x - 4 * s - kw : t0.x + 4 * s, t0.y + 4 * s);
+    dl->AddRectFilled(k0, ImVec2(k0.x + kw, k0.y + kw), ImGui::GetColorU32(c.ink));
 
     if (help && hovered) ImGui::SetTooltip("%s", help);
     return clicked;
@@ -454,9 +477,8 @@ bool GuiApp::timeChip(const char* id, const char* big, const char* small, bool s
     const bool hovered = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p1(p0.x + size.x, p0.y + size.y);
-    const ImVec4 bg = selected ? alpha(c.accent, 0.18f) : hovered ? c.surfaceRaised : alpha(c.surfaceRaised, 0.55f);
-    dl->AddRectFilled(p0, p1, Theme::u32(bg), 8 * s);
-    if (selected) dl->AddRect(p0, p1, Theme::u32(c.accent), 8 * s, 0, 1.5f * s);
+    const ImVec4 bg = selected ? c.accent : hovered ? c.surfaceRaised : c.surface;
+    theme_.box(dl, p0, p1, bg, selected ? 1.5f : 1.0f);
 
     ImFont* hf = theme_.heading ? theme_.heading : ImGui::GetFont();
     const float bs = 20 * s;
@@ -464,13 +486,13 @@ bool GuiApp::timeChip(const char* id, const char* big, const char* small, bool s
     const bool hasSmall = small && *small;
     const float by = hasSmall ? p0.y + size.y * 0.40f : p0.y + size.y * 0.5f;
     dl->AddText(hf, bs, ImVec2(p0.x + (size.x - bsz.x) * 0.5f, by - bsz.y * 0.5f),
-                Theme::u32(selected ? c.accent : c.text), big);
+                Theme::u32(selected ? c.accentText : c.text), big);
     if (hasSmall) {
         ImFont* f = ImGui::GetFont();
-        const float ss = 13.5f * s;
+        const float ss = 13.0f * s;
         const ImVec2 ssz = f->CalcTextSizeA(ss, FLT_MAX, 0.0f, small);
         dl->AddText(f, ss, ImVec2(p0.x + (size.x - ssz.x) * 0.5f, p0.y + size.y * 0.74f - ssz.y * 0.5f),
-                    Theme::u32(c.textMuted), small);
+                    Theme::u32(selected ? c.accentText : c.textMuted), small);
     }
     return clicked;
 }
@@ -523,33 +545,37 @@ bool GuiApp::botRow(const char* id, const BotProfile* p, bool selected, bool sho
     const bool hovered = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p1(p0.x + w, p0.y + h);
+    // Gewaehlt = gelber Grund: dunkle Schrift (auch im dunklen Modus)
+    const ImVec4 txt = selected ? c.highlightText : c.text;
+    const ImVec4 mut = selected ? ImVec4(c.highlightText.x, c.highlightText.y, c.highlightText.z, 0.7f) : c.textMuted;
+    const ImVec4 trackBg = c.bg;
+    (void)trackBg;
     if (selected) {
-        dl->AddRectFilled(p0, p1, Theme::u32(alpha(c.accent, 0.10f)), 8 * s);
-        dl->AddRectFilled(ImVec2(p0.x, p0.y + 8 * s), ImVec2(p0.x + 3 * s, p1.y - 8 * s), Theme::u32(c.accent), 2 * s);
+        theme_.box(dl, p0, p1, alpha(c.highlight, 0.85f), 1.5f);
     } else if (hovered) {
-        dl->AddRectFilled(p0, p1, Theme::u32(alpha(c.surfaceRaised, 0.7f)), 8 * s);
+        dl->AddRectFilled(p0, p1, Theme::u32(alpha(c.surfaceRaised, 0.7f)), 0.0f);
     }
 
     drawBotAvatar(dl, ImVec2(p0.x + pad + r, p0.y + pad + r), r, p);
     const float x0 = p0.x + x0off;
-    dl->AddText(sf, 17 * s, ImVec2(x0, p0.y + pad), Theme::u32(c.text), name.c_str());
+    dl->AddText(sf, 17 * s, ImVec2(x0, p0.y + pad), Theme::u32(txt), name.c_str());
     if (showDescription)
-        dl->AddText(f, descFs, ImVec2(x0, p0.y + pad + nameH + 3 * s), Theme::u32(c.textMuted), desc.c_str(), nullptr,
+        dl->AddText(f, descFs, ImVec2(x0, p0.y + pad + nameH + 3 * s), Theme::u32(mut), desc.c_str(), nullptr,
                     textW);
 
     if (p) {
         ImFont* hf = theme_.heading ? theme_.heading : sf;
         const std::string elo = std::to_string(estimatedBotElo(*p, stockfish_ != nullptr));
         const ImVec2 esz = hf->CalcTextSizeA(22 * s, FLT_MAX, 0.0f, elo.c_str());
-        dl->AddText(hf, 22 * s, ImVec2(p1.x - pad - esz.x, p0.y + pad - 2 * s), Theme::u32(c.text), elo.c_str());
+        dl->AddText(hf, 22 * s, ImVec2(p1.x - pad - esz.x, p0.y + pad - 2 * s), Theme::u32(txt), elo.c_str());
         const ImVec2 lsz = f->CalcTextSizeA(13 * s, FLT_MAX, 0.0f, "Elo");
-        dl->AddText(f, 13 * s, ImVec2(p1.x - pad - lsz.x, p0.y + pad + esz.y - 2 * s), Theme::u32(c.textMuted), "Elo");
+        dl->AddText(f, 13 * s, ImVec2(p1.x - pad - lsz.x, p0.y + pad + esz.y - 2 * s), Theme::u32(mut), "Elo");
     }
     if (std::string_view(id) == "##opp") {
         // Einzelne Auswahlzeile (neue Partie): als Feld mit Pfeil, damit klar ist, dass man wechseln kann
-        dl->AddRect(p0, p1, Theme::u32(hovered ? c.accent : c.border, hovered ? 0.8f : 1.0f), 8 * s, 0, 1.0f * s);
+        dl->AddRect(p0, p1, Theme::u32(c.ink), 0.0f, 0, (hovered ? 2.0f : 1.5f) * s);
     } else if (!selected) {
-        dl->AddLine(ImVec2(x0, p1.y), ImVec2(p1.x - pad, p1.y), Theme::u32(alpha(c.border, 0.8f)), 1.0f);
+        dl->AddLine(ImVec2(p0.x, p1.y), ImVec2(p1.x, p1.y), Theme::u32(c.border), 1.0f);
     }
     return clicked;
 }
@@ -589,12 +615,12 @@ void GuiApp::playSetup() {
         const bool hovered = ImGui::IsItemHovered();
         const bool clicked = ImGui::IsItemClicked();
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), Theme::u32(alpha(c.accent, hovered ? 0.22f : 0.14f)), 8 * s);
-        dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), Theme::u32(alpha(c.accent, 0.6f)), 8 * s);
-        Theme::glyphCentered(dl, theme_.body, 26 * s, ImVec2(p0.x + 24 * s, p0.y + h * 0.5f), Theme::u32(c.accent),
+        theme_.box(dl, p0, ImVec2(p0.x + w, p0.y + h), hovered ? c.highlight : alpha(c.highlight, 0.8f), 1.5f);
+        Theme::glyphCentered(dl, theme_.body, 26 * s, ImVec2(p0.x + 24 * s, p0.y + h * 0.5f), Theme::u32(c.highlightText),
                              icon::playCircle);
-        dl->AddText(theme_.strong, 17 * s, ImVec2(p0.x + 48 * s, p0.y + 11 * s), Theme::u32(c.text), tr("Partie fortsetzen"));
-        dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(p0.x + 48 * s, p0.y + 34 * s), Theme::u32(c.textMuted),
+        dl->AddText(theme_.strong, 17 * s, ImVec2(p0.x + 48 * s, p0.y + 11 * s), Theme::u32(c.highlightText),
+                    tr("Partie fortsetzen"));
+        dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(p0.x + 48 * s, p0.y + 34 * s), Theme::u32(c.highlightText, 0.75f),
                     resumeInfo_.c_str());
         if (clicked) resumeGame();
     }
@@ -610,7 +636,7 @@ void GuiApp::playSetup() {
         ImGui::PushStyleColor(ImGuiCol_Text, c.accent);
         if (ImGui::Button((std::string(icon::plugin) + tr("  Mit Plugins: ") + names).c_str())) mode_ = Mode::Plugins;
         ImGui::PopStyleColor(2);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Plugins ändern die Regeln. Diese Partien werden nicht gewertet."));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Plugins ändern die Regeln. Diese Partien werden nicht gewertet."));
     }
 
     // --- Bedenkzeit: alle Varianten direkt sichtbar ------------------------------
@@ -646,7 +672,7 @@ void GuiApp::playSetup() {
     }
     const float panelW = ImGui::GetContentRegionAvail().x;
     if (botRow("##opp", opp, false, true)) ImGui::OpenPopup("##pickopp");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Gegner wechseln"));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Gegner wechseln"));
     ImGui::SetNextWindowSize(ImVec2(panelW + 16 * s, 0));
     if (ImGui::BeginPopup("##pickopp")) {
         if (botRow("##pickhot", nullptr, hotseat, false)) {
@@ -683,9 +709,8 @@ void GuiApp::playSetup() {
         if (hovered) ImGui::SetTooltip("%s", tips[i]);
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p1(p0.x + w3, p0.y + bh);
-        dl->AddRectFilled(p0, p1, ImGui::GetColorU32(sel ? alpha(c.accent, 0.18f) : alpha(c.surfaceRaised, hovered ? 1.0f : 0.55f)),
-                          8 * s);
-        if (sel) dl->AddRect(p0, p1, ImGui::GetColorU32(c.accent), 8 * s, 0, 1.5f * s);
+        dl->AddRectFilled(p0, p1, ImGui::GetColorU32(sel ? c.accent : hovered ? c.surfaceRaised : c.surface));
+        dl->AddRect(p0, p1, ImGui::GetColorU32(c.ink), 0.0f, 0, (sel ? 1.5f : 1.0f) * s);
         const ImVec2 ctr(p0.x + w3 * 0.5f, p0.y + bh * 0.5f);
         if (i < 2) {
             BoardView::drawPiece(dl, theme_, king, i == 0 ? Color::White : Color::Black, ctr, 44 * s);
@@ -725,8 +750,9 @@ void GuiApp::playSetup() {
             dl->AddText(ImGui::GetFont(), 14 * s, ImVec2(x, p0.y + 28 * s), Theme::u32(c.textMuted), labels[i]);
         }
         ImGui::Dummy(ImVec2(0, 48 * s));
-        if (!stockfish_) ImGui::TextDisabled(tr("Ohne Stockfish spielt die eingebaute Engine (schwächer)."));
+        if (!stockfish_) ImGui::TextDisabled("%s", tr("Ohne Stockfish spielt die eingebaute Engine (schwächer)."));
     }
+    touchScroll();  // Handy: Wischen scrollt
     ImGui::EndChild();
 }
 
@@ -744,7 +770,7 @@ void GuiApp::playMoves() {
 
     const float iconH = 22.0f * s + 2 * ImGui::GetStyle().FramePadding.y;
     const float spacingY = ImGui::GetStyle().ItemSpacing.y;
-    const float controlsH = 2 * (iconH + spacingY) + (bot_ ? ImGui::GetTextLineHeightWithSpacing() + 8 * s : 0) + 10 * s;
+    const float controlsH = 2 * (iconH + spacingY) + (bot_ && !narrow_ ? ImGui::GetTextLineHeightWithSpacing() + 8 * s : 0) + 10 * s;
     ImGui::BeginChild("##moves", ImVec2(0, ImGui::GetContentRegionAvail().y - controlsH), ImGuiChildFlags_None);
     // Eroeffnung bzw. Variante ueber der Zugliste (bei Plugins schon vor dem ersten Zug)
     {
@@ -769,7 +795,44 @@ void GuiApp::playMoves() {
         ImGui::TextColored(c.textMuted, "%s", first);
         ImGui::PopTextWrapPos();
     }
-    if (n > 0 && ImGui::BeginTable("##movetable", 3, ImGuiTableFlags_SizingStretchProp)) {
+    // Handy: Zuege als Fliesstext (1. e4 e5 2. Sf3 ...), braucht viel weniger Hoehe als eine Tabelle
+    if (n > 0 && narrow_) {
+        const float maxX = ImGui::GetContentRegionAvail().x;
+        const int current = viewPly() - 1;
+        float x = 0;
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2 * s, 4 * s));
+        for (int i = 0; i < n; ++i) {
+            const bool whiteMove = (i + offset) % 2 == 0;
+            std::string label;
+            if (whiteMove || i == 0)
+                label = std::to_string(start.fullmoveNumber() + (i + offset) / 2) + (whiteMove ? "." : "...");
+            label += figurine(game_.sanMoves()[static_cast<size_t>(i)]);
+            const MoveReview* r = reviewFor(i);
+            bool colored = false;
+            if (r && settings_.moveMarks) {
+                label += qualityMark(r->quality);
+                if (isError(r->quality) || r->quality == MoveQuality::Brilliant || r->quality == MoveQuality::Great) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, theme_.quality(r->quality));
+                    colored = true;
+                }
+            }
+            const float w = ImGui::CalcTextSize(label.c_str()).x + 10 * s;
+            if (x > 0 && x + w <= maxX)
+                ImGui::SameLine();
+            else
+                x = 0;
+            const std::string id = label + "##fm" + std::to_string(i);
+            if (ImGui::Selectable(id.c_str(), i == current, 0, ImVec2(w, 0))) setView(i + 1);
+            if (colored) ImGui::PopStyleColor();
+            x += w + 2 * s;
+        }
+        ImGui::PopStyleVar();
+        if (n != lastScrolledPly_ && isLive()) {
+            ImGui::SetScrollHereY(1.0f);
+            lastScrolledPly_ = n;
+        }
+    }
+    if (n > 0 && !narrow_ && ImGui::BeginTable("##movetable", 3, ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 34 * s);
         // Gleich breit, unabhaengig vom Inhalt (beginnt die Partie mit Schwarz, steht links nur "…")
         ImGui::TableSetupColumn("w", ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -808,6 +871,7 @@ void GuiApp::playMoves() {
         }
         ImGui::EndTable();
     }
+    touchScroll();  // Handy: Wischen scrollt
     ImGui::EndChild();
     ImGui::Dummy(ImVec2(0, 4 * s));
 
@@ -815,7 +879,7 @@ void GuiApp::playMoves() {
     {
         const float w = ImGui::GetContentRegionAvail().x;
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + iconH), Theme::u32(c.surfaceRaised), 8 * s);
+        theme_.box(ImGui::GetWindowDrawList(), p0, ImVec2(p0.x + w, p0.y + iconH), c.surface, 1.5f);
         const float w4 = w / 4;
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         if (iconButton("##first", icon::first, tr("Zum Anfang (Pos1)"), false, w4, viewPly() > 0)) setView(0);
@@ -835,6 +899,7 @@ void GuiApp::playMoves() {
         std::string tip;
         bool enabled;
         int what;
+        bool active = false;
     };
     const bool over = game_.outcome().over();
     const bool hintPossible = !over && (!bot_ || game_.position().sideToMove() != botColor_) && !engineBusy();
@@ -851,25 +916,39 @@ void GuiApp::playMoves() {
     if (settings_.annotations)
         actions.push_back({"##clear", &icon::clear, tr("Eigene Pfeile und Kreise löschen"), !board_.annotations().empty(), 3});
     actions.push_back({"##draw", &icon::draw, bot_ ? tr("Remis anbieten") : tr("Remis vereinbaren"), !over && n >= 2, 4});
+    actions.push_back({"##threats", &icon::threat,
+                       settings_.threats ? tr("Bedrohungen ausblenden (T)") : tr("Bedrohungen als rote Pfeile zeigen (T)"), true, 6,
+                       settings_.threats});
 
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     for (size_t i = 0; i < actions.size(); ++i) {
         if (i) ImGui::SameLine(0, 4 * s);
         const Action& a = actions[i];
-        if (!iconButton(a.id, *a.glyph, a.tip.c_str(), false, 0, a.enabled)) continue;
+        if (!iconButton(a.id, *a.glyph, a.tip.c_str(), a.active, 0, a.enabled)) continue;
         switch (a.what) {
             case 0: undo(); break;
             case 1: flipped_ = !flipped_; break;
             case 2: startHint(); break;
             case 3: board_.clearAnnotations(); break;
             case 4: offerDraw(); break;
+            case 6:
+                settings_.threats = !settings_.threats;
+                saveSettings();
+                break;
         }
     }
-    const float resignW = ImGui::CalcTextSize(tr("Aufgeben")).x + 44 * s;
+    // Aufgeben rechts; wird es neben den Symbolen eng, nur die Fahne (mit Tooltip)
+    ImGui::SameLine(0, 4 * s);
+    const float iconsEnd = ImGui::GetCursorPosX();
+    float resignW = ImGui::CalcTextSize(withIcon(icon::flag, tr("Aufgeben")).c_str()).x + 2 * ImGui::GetStyle().FramePadding.x + 6 * s;
+    const bool compactResign = ImGui::GetContentRegionMax().x - resignW < iconsEnd + 6 * s;
+    if (compactResign) resignW = 22.0f * s + 2 * ImGui::GetStyle().FramePadding.y;
     ImGui::SameLine(ImGui::GetContentRegionMax().x - resignW);
     ImGui::BeginDisabled(over || n == 0);
     ImGui::PushStyleColor(ImGuiCol_Text, c.textMuted);
-    if (ImGui::Button(withIcon(icon::flag, tr("Aufgeben")).c_str(), ImVec2(resignW, iconH))) ImGui::OpenPopup("##resign");
+    const std::string resignLabel = compactResign ? std::string(icon::flag) + "##resignbtn" : withIcon(icon::flag, tr("Aufgeben"));
+    if (ImGui::Button(resignLabel.c_str(), ImVec2(resignW, iconH))) ImGui::OpenPopup("##resign");
+    if (compactResign && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Aufgeben"));
     ImGui::PopStyleColor();
     ImGui::EndDisabled();
     ImGui::PopStyleColor();
@@ -885,7 +964,7 @@ void GuiApp::playMoves() {
     }
 
     // Bot-Begruendung verraet die Bewertung – abschaltbar
-    if (bot_) {
+    if (bot_ && !narrow_) {
         // Nur der Zug bekommt Figurensymbole, nicht der Text ("Nicht ganz genau" bliebe sonst nicht lesbar)
         std::string info = figurine(lastBotSan_);
         if (settings_.botInfo && lastBotInfo_.size() > lastBotSan_.size()) info += lastBotInfo_.substr(lastBotSan_.size());
@@ -895,44 +974,6 @@ void GuiApp::playMoves() {
             ImGui::PopTextWrapPos();
         }
     }
-}
-
-// ===========================================================================
-// Bots
-// ===========================================================================
-
-void GuiApp::panelBots() {
-    const float s = theme_.scale;
-    panelHeader(icon::bot, tr("Bots"));
-    ImGui::BeginChild("##bots", ImVec2(0, 0), ImGuiChildFlags_None);
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled(tr("Die Elo ist geschätzt. Klick auf einen Bot, um ihn auszuwählen."));
-    ImGui::PopTextWrapPos();
-    ImGui::Dummy(ImVec2(0, 4 * s));
-    for (size_t i = 0; i < profiles_.size(); ++i) {
-        const std::string id = "##bot" + std::to_string(i);
-        if (botRow(id.c_str(), &profiles_[i], selectedProfile_ == static_cast<int>(i), true))
-            selectedProfile_ = static_cast<int>(i);
-    }
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    if (ImGui::Button((std::string(icon::personAdd) + tr("  Eigenen Bot anlegen")).c_str())) createOwnBot();
-    ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Kopie des gewählten Bots – Name, Stärke und Stil frei einstellbar"));
-
-    if (selectedProfile_ >= 0 && selectedProfile_ < static_cast<int>(profiles_.size())) {
-        ImGui::Dummy(ImVec2(0, 8 * s));
-        const std::string label =
-            withIcon(icon::start, tr("Gegen ") + profiles_[static_cast<size_t>(selectedProfile_)].displayName(english()) + tr(" spielen"));
-        ImGui::PushFont(theme_.strong, 0.0f);
-        if (primaryButton(label.c_str(), ImVec2(-FLT_MIN, 46 * s))) {
-            mode_ = Mode::Play;
-            playTab_ = 0;  // Zeit und Farbe noch waehlen, dann starten
-        }
-        ImGui::PopFont();
-        sectionTitle(tr("Anpassen"));
-        botEditor();
-    }
-    ImGui::EndChild();
 }
 
 }  // namespace chess::ui

@@ -1,5 +1,7 @@
 # ChessEngine
 
+[English version](README.en.md)
+
 Ein Schachprogramm zum Lernen, in C++ – ohne Abo, ohne Paywall. Spiel gegen Bots mit eigener
 Persönlichkeit, lass jede Partie von Stockfish auswerten und sieh Zug für Zug, was gut war, was
 schiefging und was besser gewesen wäre.
@@ -25,13 +27,17 @@ schiefging und was besser gewesen wäre.
   wieder, Falsches schon bald. Ältere Partien lassen sich nachträglich auswerten.
 - **Eröffnungen** – gut 100 bekannte Linien mit deutschen Namen, angezeigt in Zugliste und Partienliste,
   dazu ein Eröffnungs-Trainer, in dem der Gegner nach Theorie antwortet.
-- **Elo und Statistik** – lokale Wertung gegen die Bots mit Verlauf als Kurve, Bilanz mit Weiß/Schwarz
-  und je Bot, Genauigkeit im Schnitt, häufigste Fehlerarten, eigene Eröffnungen.
+- **Elo und Statistik** – lokale Wertung gegen die Bots mit Verlauf als Kurve, Bilanz als Ring, Genauigkeit
+  je Partie und nach Phase (Eröffnung, Mittelspiel, Endspiel), Fehler-Karte (auf welchen Feldern du patzt),
+  Tageszeit-Raster, deine Eröffnungen als Baum, Ergebnisse je Bot.
+- **Grafiken in der Analyse** – unter der Bewertungskurve ein Farbstreifen je Zug, der Materialverlauf und
+  die Bedenkzeit je Zug (wird als `[%emt]` im PGN gespeichert).
+- **Bedrohungen (T)** – auf Wunsch zeigen rote Pfeile alles, was der Gegner gerade schlagen könnte.
 - **Spielgefühl** – gleitende Figuren, leise Klänge, Züge vormerken (Premove), Remis anbieten,
   offene Partie beim nächsten Start fortsetzen, sechs Brett-Designs und drei Figurensätze (Klassisch,
   Diagramm, Buchstaben).
-- **Deutsch oder Englisch** – die Oberfläche lässt sich in den Einstellungen auf Englisch umstellen
-  (Coach-Erklärungen, Eröffnungsnamen und Bot-Beschreibungen bleiben vorerst Deutsch).
+- **Deutsch oder Englisch** – unter Einstellungen → Sprache lässt sich alles auf Englisch umstellen:
+  Oberfläche, Coach-Erklärungen, Eröffnungsnamen, Bots und Plugins.
 - **PGN-Export und -Import** – jede Partie als Text, mit Bewertungen als Kommentare; gespeicherte Partien (oder PGN aus der Zwischenablage) wieder öffnen und analysieren.
 - **Lua-Plugins** – Brettgröße, neue Figuren (auch mit eigener Zugfunktion), Startaufstellung,
   Zugregeln und Siegbedingungen per Plugin ändern. Abgeschottet: kein Zugriff auf Dateien, System
@@ -48,6 +54,8 @@ schiefging und was besser gewesen wäre.
 | Lua-Plugins (hier: Riesenbrett 10×10) | Statistik |
 |---|---|
 | ![Plugins](docs/screenshot-plugins.png) | ![Statistik](docs/screenshot-statistik.png) |
+
+**Android:** dieselbe App fürs Handy, mit eigenem Layout im Hochformat – siehe [android/README.md](android/README.md).
 
 ## Schnellstart
 
@@ -86,7 +94,7 @@ Lizenz: [MIT](LICENSE). Eingebundene Bibliotheken behalten ihre eigenen Lizenzen
 | 1. Kern (Brett W×H, Figuren als Daten, Regeln, Hooks, FEN/SAN/PGN) | ✅ fertig |
 | 2. Grafische Oberfläche (SDL2 + Dear ImGui) | ✅ fertig |
 | 3. Speichern & Partieliste | ✅ PGN-Dateien mit Partieliste (SQLite nicht nötig) |
-| 4. Stockfish: Bots + Zuganalyse | ✅ fertig (UCI-Client, eingebaute Engine, 5 Bot-Profile, Analyse) |
+| 4. Stockfish: Bots + Zuganalyse | ✅ fertig (UCI-Client, eingebaute Engine, 8 Bot-Profile, Analyse) |
 | 5. Lua-Plugins | ✅ fertig (Sandbox, Spiel-API, 9 Beispiele, Plugin-Bereich mit Reihenfolge) |
 | 6. Design / Zen-Modus | ✅ Grundlage fertig (Theme hell/dunkel, Zen-Modus) |
 
@@ -117,8 +125,8 @@ mit Tooltips statt Text:
 - **Top-Leiste** – Menü-Knopf, Logo, Status der Partie (wer ist am Zug, Bedenkzeit, *Gewertet* /
   *Ungewertet*), rechts **deine Elo** mit Trend, Bilanz (Siege · Remis · Niederlagen), Engine,
   Hell/Dunkel, Zen-Modus
-- **Links: Navigation** (ein-/ausklappbar, merkt sich den Zustand) – **Spielen**, **Analyse**, **Bots**,
-  **Partien**, **Einstellungen**; unten Hell/Dunkel, Zen-Modus, Einklappen
+- **Links: Navigation** (ein-/ausklappbar, merkt sich den Zustand) – **Start**, **Spielen**, **Analyse**,
+  **Training**, **Bots**, **Partien**, **Statistik**, **Plugins**, **Einstellungen**; unten Hell/Dunkel, Zen-Modus, Einklappen
 - **Mitte: Brett** mit Spielerleisten, Uhren und Bewertungsbalken
 - **Rechts: Panel** zum gewählten Bereich
   - *Spielen* → Reiter **Neue Partie** (Bedenkzeit, Gegner mit geschätzter Elo, Farbe als Symbole,
@@ -185,7 +193,7 @@ speichern; dort gespeicherte Profile ersetzen beim Start die Vorlagen.
 | Esc | Auswahl aufheben |
 
 Für Screenshots/Tests: `chessengine_gui.exe --screenshot bild.bmp [--moves "e4 e5 ..."] [--analyse]
-[--bot <nr>] [--tab 0-3] [--view <halbzug>] [--marks "e2e4 d5"] [--select f3] [--hint] [--light]`
+[--bot <nr>] [--tab 0-10] [--view <halbzug>] [--marks "e2e4 d5"] [--select f3] [--hint] [--light] [--lang en]`
 
 Konsolen-Version:
 

@@ -19,7 +19,7 @@ std::string decimal(double v, int digits = 1) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.*f", digits, v);
     std::string s = buf;
-    std::replace(s.begin(), s.end(), '.', ',');
+    if (!english()) std::replace(s.begin(), s.end(), '.', ',');
     return s;
 }
 
@@ -67,8 +67,8 @@ void GuiApp::drawPreviewBanner(ImVec2 min, ImVec2 max) {
     const float s = theme_.scale;
     Preview& p = *preview_;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(min, max, Theme::u32(c.accent, 0.16f), 8 * s);
-    dl->AddRect(min, max, Theme::u32(c.accent, 0.55f), 8 * s);
+    dl->AddRectFilled(min, max, Theme::u32(c.accent, 0.16f), 0.0f);
+    dl->AddRect(min, max, Theme::u32(c.accent, 0.55f), 0.0f);
 
     const float btn = 22.0f * s + 2 * ImGui::GetStyle().FramePadding.y;
     const float y = (min.y + max.y - btn) * 0.5f;
@@ -116,7 +116,7 @@ void GuiApp::drawEvalGraph(float height) {
 
     // Schwarz oben, Weiss waechst von unten: je hoeher die helle Flaeche, desto besser fuer Weiss.
     // Eine einzige Flaeche (statt vieler Vierecke), damit keine Naehte sichtbar sind.
-    dl->AddRectFilled(p0, p1, Theme::u32(c.blackFill), 6 * s);
+    dl->AddRectFilled(p0, p1, Theme::u32(c.blackFill), 0.0f);
     std::vector<ImVec2> area;
     area.reserve(static_cast<size_t>(points) + 2);
     area.emplace_back(p0.x, p1.y);
@@ -141,7 +141,7 @@ void GuiApp::drawEvalGraph(float height) {
         dl->AddCircleFilled(ctr, 5.0f * s, Theme::u32(theme_.quality(q)));
         dl->AddCircle(ctr, 5.0f * s, Theme::u32(c.surface), 0, 1.5f * s);
     }
-    dl->AddRect(p0, p1, Theme::u32(c.border), 6 * s);
+    dl->AddRect(p0, p1, Theme::u32(c.ink), 0.0f, 0, 1.5f * s);
 
     // Hover: naechste Stellung finden, Tooltip, Klick springt hin
     if (hovered) {
@@ -163,6 +163,47 @@ void GuiApp::drawEvalGraph(float height) {
 // ===========================================================================
 // Bericht
 // ===========================================================================
+
+// ===========================================================================
+// Zeitraffer: wichtige Momente
+// ===========================================================================
+
+std::vector<int> GuiApp::keyMoments() const {
+    std::vector<int> out;
+    if (!analysis_) return out;
+    const GameAnalysis& a = *analysis_;
+    for (const MoveReview& r : a.moves) {
+        const MoveQuality q = r.quality;
+        bool key = q == MoveQuality::Brilliant || q == MoveQuality::Great || q == MoveQuality::Mistake ||
+                   q == MoveQuality::Miss || q == MoveQuality::Blunder;
+        // Grosser Umschwung der Gewinnchance (auch ohne Fehler-Etikett, z. B. nach einer Folge kleiner Ungenauigkeiten)
+        if (!key && r.ply + 1 < static_cast<int>(a.whiteEvals.size()))
+            key = std::abs(winChance(a.whiteEvals[static_cast<size_t>(r.ply + 1)]) - winChance(a.whiteEvals[static_cast<size_t>(r.ply)])) >= 15.0;
+        if (key && r.ply + 1 <= game_.ply()) out.push_back(r.ply + 1);
+    }
+    if (game_.outcome().over() && game_.ply() > 0 && (out.empty() || out.back() != game_.ply())) out.push_back(game_.ply());
+    return out;
+}
+
+void GuiApp::startTimelapse() {
+    const std::vector<int> keys = keyMoments();
+    int target = -1;
+    for (int k : keys)
+        if (k > viewPly()) {
+            target = k;
+            break;
+        }
+    if (target < 0) {  // am Ende: von vorne
+        setView(0);
+        target = keys.empty() ? game_.ply() : keys.front();
+    }
+    preview_.reset();
+    const int steps = std::max(1, target - viewPly());
+    autoplay_ = true;
+    autoplayTarget_ = target;
+    autoplayStep_ = std::clamp(2.5 / steps, 0.08, 0.35);  // ein Abschnitt dauert etwa 2,5 Sekunden
+    autoplayAt_ = ImGui::GetTime() + 0.12;
+}
 
 void GuiApp::tabAnalysis() {
     const Palette& c = theme_.p();
@@ -221,6 +262,46 @@ void GuiApp::tabAnalysis() {
 
     // --- Bewertungskurve --------------------------------------------------------
     drawEvalGraph(118 * s);
+    // Darunter, auf derselben Zeitachse: Zug-Streifen, Material, Bedenkzeit
+    drawMoveStrip(12 * s);
+
+    // --- Zeitraffer ------------------------------------------------------------------
+    {
+        const std::vector<int> keys = keyMoments();
+        int at = -1;  // Nummer des Moments, auf dem die Ansicht gerade steht
+        for (size_t i = 0; i < keys.size(); ++i)
+            if (keys[i] == viewPly()) at = static_cast<int>(i);
+        const bool atEnd = keys.empty() || viewPly() >= keys.back();
+        const bool running = autoplay_ && autoplayTarget_ >= 0;
+        ImGui::Dummy(ImVec2(0, 2 * s));
+        ImGui::PushFont(theme_.strong, 0.0f);
+        const std::string label = std::string(running ? icon::fastForward : atEnd ? icon::replay : icon::fastForward) + "  " +
+                                  (running ? tr("Spult vor …") : atEnd ? tr("Zeitraffer von vorne") : tr("Zum nächsten wichtigen Moment"));
+        if (primaryButton(label.c_str(), ImVec2(-FLT_MIN, 40 * s)) && !running) startTimelapse();
+        ImGui::PopFont();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", tr("Spult schnell über ruhige Züge und hält bei Fehlern, starken Zügen und Wendepunkten an (Leertaste)"));
+        std::string info;
+        if (keys.empty())
+            info = tr("Keine besonderen Momente – eine ruhige Partie.");
+        else if (at >= 0)
+            info = tr("Moment ") + std::to_string(at + 1) + tr(" von ") + std::to_string(keys.size());
+        else
+            info = std::to_string(keys.size()) + tr(" wichtige Momente – Leertaste springt zum nächsten");
+        ImGui::TextColored(at >= 0 ? c.text : c.textMuted, "%s", info.c_str());
+    }
+    {
+        ImGui::PushFont(nullptr, 13.0f);
+        ImGui::TextColored(c.textMuted, "%s", tr("Material"));
+        ImGui::PopFont();
+        drawMaterialCurve(40 * s);
+        if (hasThinkTimes()) {
+            ImGui::PushFont(nullptr, 13.0f);
+            ImGui::TextColored(c.textMuted, "%s", tr("Bedenkzeit je Zug"));
+            ImGui::PopFont();
+            drawThinkTimes(40 * s);
+        }
+    }
     ImGui::Dummy(ImVec2(0, 4 * s));
 
     // --- Genauigkeit ------------------------------------------------------------
@@ -233,16 +314,15 @@ void GuiApp::tabAnalysis() {
         const float x = accPos.x + i * half;
         const ImVec2 disc(x + 8 * s, accPos.y + 12 * s);
         dl->AddCircleFilled(disc, 7 * s, Theme::u32(side == Color::White ? c.whiteFill : c.blackFill));
-        dl->AddCircle(disc, 7 * s, Theme::u32(c.border), 0, 1.0f * s);
+        dl->AddCircle(disc, 7 * s, Theme::u32(c.ink), 0, 1.3f * s);
         dl->AddText(theme_.strong, ImGui::GetFontSize(), ImVec2(x + 22 * s, accPos.y + 1 * s), Theme::u32(c.text),
                     playerName(side).c_str());
         const std::string acc = decimal(ps.accuracy);
+        // Zahl gross, darunter die Beschriftung (nebeneinander passt es mit der Monospace-Schrift nicht)
         dl->AddText(theme_.heading, 38 * s, ImVec2(x, accPos.y + 24 * s), Theme::u32(c.text), acc.c_str());
-        const float accW = theme_.heading->CalcTextSizeA(38 * s, FLT_MAX, 0.0f, acc.c_str()).x;
-        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(x + accW + 4 * s, accPos.y + 42 * s),
-                    Theme::u32(c.textMuted), tr("Genauigkeit"));
+        dl->AddText(ImGui::GetFont(), 13.5f * s, ImVec2(x, accPos.y + 68 * s), Theme::u32(c.textMuted), tr("Genauigkeit"));
     }
-    ImGui::Dummy(ImVec2(0, 76 * s));
+    ImGui::Dummy(ImVec2(0, 92 * s));
 
     // --- Wer stand wie lange besser? ---------------------------------------------
     {
@@ -251,10 +331,10 @@ void GuiApp::tabAnalysis() {
         const float bh = 10 * s;
         const float ww = w * static_cast<float>(a.whiteBetter / 100.0);
         const float eq = w * static_cast<float>(a.balanced / 100.0);
-        dl->AddRectFilled(b0, ImVec2(b0.x + w, b0.y + bh), Theme::u32(c.blackFill), 5 * s);
-        dl->AddRectFilled(b0, ImVec2(b0.x + ww, b0.y + bh), Theme::u32(c.whiteFill), 5 * s);
+        dl->AddRectFilled(b0, ImVec2(b0.x + w, b0.y + bh), Theme::u32(c.blackFill), 0.0f);
+        dl->AddRectFilled(b0, ImVec2(b0.x + ww, b0.y + bh), Theme::u32(c.whiteFill), 0.0f);
         dl->AddRectFilled(ImVec2(b0.x + ww, b0.y), ImVec2(b0.x + ww + eq, b0.y + bh), Theme::u32(c.textMuted, 0.6f));
-        dl->AddRect(b0, ImVec2(b0.x + w, b0.y + bh), Theme::u32(c.border), 5 * s);
+        dl->AddRect(b0, ImVec2(b0.x + w, b0.y + bh), Theme::u32(c.ink), 0.0f, 0, 1.3f * s);
         ImGui::Dummy(ImVec2(w, bh + 4 * s));
         // Drei Werte nebeneinander: Zahl gross, Bedeutung klein darunter
         const std::string vals[3] = {decimal(a.whiteBetter, 0) + " %", decimal(a.balanced, 0) + " %",
@@ -302,8 +382,10 @@ void GuiApp::tabAnalysis() {
         ImGui::TextUnformatted((en && !r->explanationEn.empty() ? r->explanationEn : r->explanation).c_str());
         ImGui::PopTextWrapPos();
         const Score white = r->mover == Color::White ? r->playedScore : r->playedScore.negated();
+        ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled(tr("%s   Bewertung danach %s   Genauigkeit %s %%"), figurine(moveLabel(idx)).c_str(),
                             white.toString().c_str(), decimal(r->accuracy, 0).c_str());
+        ImGui::PopTextWrapPos();
 
         // Aktionen: Variante auf dem Brett durchspielen
         const bool wasBest = r->quality == MoveQuality::Best || r->quality == MoveQuality::Brilliant ||
@@ -320,7 +402,7 @@ void GuiApp::tabAnalysis() {
                              wasBest ? tr("Fortsetzung nach ") + figurine(r->san) : tr("Antwort auf ") + figurine(r->san));
         }
     } else {
-        ImGui::TextDisabled(tr("Klick in die Kurve oder blättere mit ← → durch die Züge."));
+        ImGui::TextDisabled("%s", tr("Klick in die Kurve oder blättere mit ← → durch die Züge."));
     }
 
     // Navigation zwischen Zuegen und Fehlern
@@ -335,7 +417,7 @@ void GuiApp::tabAnalysis() {
         const float w = ImGui::GetContentRegionAvail().x;
         const float bh = 22.0f * s + 2 * ImGui::GetStyle().FramePadding.y;
         const ImVec2 n0 = ImGui::GetCursorScreenPos();
-        dl->AddRectFilled(n0, ImVec2(n0.x + w, n0.y + bh), Theme::u32(c.surfaceRaised), 8 * s);
+        dl->AddRectFilled(n0, ImVec2(n0.x + w, n0.y + bh), Theme::u32(c.surfaceRaised), 0.0f);
         const float w4 = w / 4;
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         if (iconButton("##aprevErr", icon::skipPrev, tr("Vorheriger Fehler"), false, w4, prevErr >= 0)) setView(prevErr + 1);
@@ -366,7 +448,7 @@ void GuiApp::tabAnalysis() {
             const float cw = ImGui::GetContentRegionAvail().x;
             const ImVec2 disc(hp.x + cw * 0.5f, hp.y + ImGui::GetTextLineHeight() * 0.5f);
             dl->AddCircleFilled(disc, 7 * s, Theme::u32(col == 0 ? c.whiteFill : c.blackFill));
-            dl->AddCircle(disc, 7 * s, Theme::u32(c.border), 0, 1.0f * s);
+            dl->AddCircle(disc, 7 * s, Theme::u32(c.ink), 0, 1.3f * s);
             ImGui::Dummy(ImVec2(cw, ImGui::GetTextLineHeight()));
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", playerName(col == 0 ? Color::White : Color::Black).c_str());
         }
@@ -404,6 +486,7 @@ void GuiApp::tabAnalysis() {
         if (ImGui::Button((std::string(icon::refresh) + tr("  Starten")).c_str(), ImVec2(-FLT_MIN, 0))) startAnalysis();
         ImGui::EndDisabled();
     }
+    touchScroll();  // Handy: Wischen scrollt
     ImGui::EndChild();
 }
 

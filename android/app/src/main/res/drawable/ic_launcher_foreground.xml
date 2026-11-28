@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bauer aus einfachen Formen (108 x 108, sichtbarer Bereich etwa 66 x 66 in der Mitte) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Kopf -->
+    <path
+        android:fillColor="#1D1B18"
+        android:pathData="M44,38 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0 Z" />
+    <!-- Kragen -->
+    <path
+        android:fillColor="#1D1B18"
+        android:pathData="M43,47 L65,47 L65,52 L43,52 Z" />
+    <!-- Koerper -->
+    <path
+        android:fillColor="#1D1B18"
+        android:pathData="M47,52 L61,52 L67,70 L41,70 Z" />
+    <!-- Sockel -->
+    <path
+        android:fillColor="#1D1B18"
+        android:pathData="M35,70 L73,70 L73,79 L35,79 Z" />
+    <!-- Gelber Streifen am Sockel -->
+    <path
+        android:fillColor="#F9D94B"
+        android:pathData="M38,73 L70,73 L70,76 L38,76 Z" />
+</vector>

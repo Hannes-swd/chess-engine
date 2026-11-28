@@ -8,6 +8,10 @@
 #endif
 #include <wincodec.h>
 #include <windows.h>
+#elif defined(__ANDROID__)
+#include <android/imagedecoder.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 #include <algorithm>
@@ -71,6 +75,39 @@ bool decode(const std::filesystem::path& file, int maxSide, std::vector<unsigned
     release(factory);
     if (uninit) CoUninitialize();
     return ok;
+}
+#elif defined(__ANDROID__)
+// Android: Bilddecoder des Systems (PNG, JPG, WebP, GIF), ab Android 11
+bool decode(const std::filesystem::path& file, int maxSide, std::vector<unsigned char>& rgba, int& w, int& h) {
+    if (__builtin_available(android 30, *)) {
+        const int fd = ::open(file.c_str(), O_RDONLY);
+        if (fd < 0) return false;
+        AImageDecoder* dec = nullptr;
+        bool ok = false;
+        if (AImageDecoder_createFromFd(fd, &dec) == ANDROID_IMAGE_DECODER_SUCCESS) {
+            AImageDecoder_setAndroidBitmapFormat(dec, ANDROID_BITMAP_FORMAT_RGBA_8888);
+            AImageDecoder_setUnpremultipliedRequired(dec, true);
+            const AImageDecoderHeaderInfo* info = AImageDecoder_getHeaderInfo(dec);
+            const int fw = AImageDecoderHeaderInfo_getWidth(info), fh = AImageDecoderHeaderInfo_getHeight(info);
+            const double f = std::min(1.0, static_cast<double>(maxSide) / std::max(fw, fh));
+            const int tw = std::max(1, static_cast<int>(fw * f)), th = std::max(1, static_cast<int>(fh * f));
+            if (f < 1.0) AImageDecoder_setTargetSize(dec, tw, th);
+            const size_t stride = AImageDecoder_getMinimumStride(dec);
+            std::vector<unsigned char> buf(stride * static_cast<size_t>(th));
+            if (AImageDecoder_decodeImage(dec, buf.data(), stride, buf.size()) == ANDROID_IMAGE_DECODER_SUCCESS) {
+                rgba.resize(static_cast<size_t>(tw) * th * 4);
+                for (int y = 0; y < th; ++y)
+                    std::copy_n(buf.data() + stride * y, static_cast<size_t>(tw) * 4, rgba.data() + static_cast<size_t>(y) * tw * 4);
+                w = tw;
+                h = th;
+                ok = true;
+            }
+            AImageDecoder_delete(dec);
+        }
+        ::close(fd);
+        return ok;
+    }
+    return false;
 }
 #else
 bool decode(const std::filesystem::path&, int, std::vector<unsigned char>&, int&, int&) { return false; }

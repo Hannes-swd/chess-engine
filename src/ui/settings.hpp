@@ -22,6 +22,7 @@ struct AssistSettings {
     bool undo = true;            // Zuruecknehmen erlaubt
     bool botInfo = true;         // Begruendung und Bewertung des Bots zeigen
     bool annotations = true;     // eigene Pfeile und Kreise per Rechtsklick
+    bool threats = false;        // alle Angriffe des Gegners auf eigene Figuren als Pfeile (T)
 
     // Analyse
     bool evalBar = true;    // Bewertungsbalken neben dem Brett
@@ -30,7 +31,7 @@ struct AssistSettings {
 
     // Darstellung
     bool coordinates = true;
-    bool darkTheme = true;
+    bool darkTheme = false;       // Hausstil: helles Papier (dunkel ist umschaltbar)
     bool sidebarExpanded = true;  // linke Leiste mit Beschriftung oder nur Icons
     bool autoAnalyse = true;      // Partie nach dem Ende automatisch analysieren
     bool animations = true;       // Figuren gleiten statt zu springen

@@ -22,11 +22,14 @@ StrengthModel strengthModel(int elo) {
               : elo < 2700 ? 12
                            : 18;
     m.candidates = elo < 2400 ? 8 : 4;
+    m.allMoves = elo < 2000;  // schwaechere Spieler waehlen aus allen Zuegen, auch schlechten
     // Je schwaecher, desto eher wird ein etwas schlechterer Zug fuer "genauso gut" gehalten.
     // 600: ~190 cp, 1000: ~100, 1400: ~55, 1800: ~30, 2200: ~16, 2600: ~9
     m.temperature = 260.0 * std::exp(-(elo - 400) / 650.0);
-    // Echte Aussetzer. 600: ~13 %, 1000: ~6 %, 1400: ~3 %, 1800: ~1,4 %, 2200: ~0,7 %
-    m.blunder = 0.18 * std::exp(-(elo - 400) / 550.0);
+    // Dasselbe in Gewinnchance. 600: 0,15  1000: 0,085  1400: 0,048  1800: 0,027  2200: 0,015  2600: 0,009
+    m.tau = 0.20 * std::exp(-(elo - 400) / 700.0);
+    // Echte Aussetzer (Material weg). 600: ~22 %, 1000: ~12 %, 1400: ~6 %, 1800: ~3,5 %, 2200: ~1,9 %
+    m.blunder = 0.30 * std::exp(-(elo - 400) / 650.0);
     return m;
 }
 
@@ -295,6 +298,9 @@ Bot::Choice Bot::choose(const Game& game, Engine& engine, const BotContext& ctx)
         limits.movetimeMs = limits.movetimeMs > 0 ? std::min(limits.movetimeMs, budget) : budget;
     }
     limits.multiPv = std::max(1, human ? std::max(model.candidates, profile_.candidates) : profile_.candidates);
+    // Schwaechere "Menschen": jeden Zug bewerten lassen (bei Tiefe 1-4 kostet das kaum Zeit), damit
+    // sie auch wirklich schlechte Zuege in Betracht ziehen koennen
+    if (human && model.allMoves) limits.multiPv = std::max(limits.multiPv, std::min(static_cast<int>(legal.size()), 80));
     if (!game.variant().hooks.filterMoves.empty()) limits.rootMoves = legal;  // Plugin-Regeln respektieren
     limits.game = &game;  // eingebaute Engine rechnet dann mit allen Plugin-Regeln
 
@@ -385,6 +391,14 @@ Bot::Choice Bot::chooseHuman(const Position& pos, const std::vector<Move>& legal
                              const StrengthModel& model, const BotContext& ctx) {
     Choice choice;
     std::uniform_real_distribution<double> unit(0.0, 1.0);
+    const int bestCp = cands.front().score.clamped(3000);
+    auto lossOf = [&](const ScoredMove& c) { return bestCp - c.score.clamped(3000); };
+    auto finish = [&](const ScoredMove& c, const char* reason) {
+        choice.move = c.move;
+        choice.score = c.score;
+        choice.reason = reason;
+        return choice;
+    };
 
     // Aussetzer: Grundwert aus der Elo, plus Profil-Patzer, plus Nervositaet in Zeitnot
     double blunder = model.blunder + profile_.blunderChance;
@@ -395,58 +409,58 @@ Bot::Choice Bot::chooseHuman(const Position& pos, const std::vector<Move>& legal
     }
     blunder = std::min(1.0, blunder);
     if (legal.size() > 1 && unit(rng_) < blunder) {
-        // Menschliche Aussetzer sind meist plausible, aber schlechte Zuege – selten voellig wirre.
-        // Darum: aus der schlechteren Haelfte der Kandidaten waehlen, nur manchmal irgendeinen Zug.
-        std::vector<const ScoredMove*> worse;
-        for (size_t i = cands.size() / 2; i < cands.size(); ++i) worse.push_back(&cands[i]);
-        if (worse.empty() || cands.size() < 3 || unit(rng_) < 0.25) {
-            std::vector<Move> pool;
-            for (const Move& m : legal)
-                if (!(m == cands.front().move)) pool.push_back(m);
-            std::uniform_int_distribution<size_t> pick(0, pool.size() - 1);
-            choice.move = pool[pick(rng_)];
-        } else {
-            std::uniform_int_distribution<size_t> pick(0, worse.size() - 1);
-            choice.move = worse[pick(rng_)]->move;
+        // Ein echter Aussetzer kostet etwas: meist einen Bauern bis eine Figur (1-5 Bauern),
+        // selten mehr. Kleinere Verluste sind wahrscheinlicher – so patzen Menschen.
+        std::vector<const ScoredMove*> pool;
+        std::vector<double> w;
+        for (const ScoredMove& c : cands) {
+            const int loss = lossOf(c);
+            if (loss < 90) continue;
+            pool.push_back(&c);
+            w.push_back(loss <= 500 ? 1.0 : 0.25);
         }
-        for (const auto& c : cands)
-            if (c.move == choice.move) choice.score = c.score;
-        choice.reason = pressure ? "Fehler in Zeitnot" : "Übersehen";
-        return choice;
+        if (!pool.empty()) {
+            std::discrete_distribution<size_t> pick(w.begin(), w.end());
+            return finish(*pool[pick(rng_)], pressure ? "Fehler in Zeitnot" : "Übersehen");
+        }
+        if (cands.size() < 3) {  // keine Bewertungen fuer schlechte Zuege: irgendein anderer Zug
+            std::vector<Move> others;
+            for (const Move& m : legal)
+                if (!(m == cands.front().move)) others.push_back(m);
+            std::uniform_int_distribution<size_t> pick(0, others.size() - 1);
+            choice.move = others[pick(rng_)];
+            choice.reason = pressure ? "Fehler in Zeitnot" : "Übersehen";
+            return choice;
+        }
+        // Alle Zuege sind fast gleich gut: dann eben der schlechteste der Kandidaten
+        return finish(cands.back(), pressure ? "Fehler in Zeitnot" : "Übersehen");
     }
 
-    // Gewichtete Wahl: Zuege nahe am besten sind wahrscheinlich, deutlich schlechtere selten.
-    // Der Stil verschiebt die Bewertung (aggressiv mag Schlaege und Schachs), der Zufall streut.
-    const double t = std::max(1.0, model.temperature + profile_.randomness);
+    // Gewichtete Wahl nach Gewinnchance: Zuege, die die Chance kaum senken, sind wahrscheinlich.
+    // Weit vorne (oder weit hinten) unterscheiden sich die Chancen kaum – dann wird der Bot
+    // nachlaessig, wie ein Mensch, der "eh gewonnen" hat. Der Stil verschiebt die Bewertung.
+    auto winChance = [](double cp) { return 1.0 / (1.0 + std::exp(-0.00368 * cp)); };
+    const double tau = std::max(0.002, model.tau + profile_.randomness / 1500.0);
     std::vector<double> adj;
     adj.reserve(cands.size());
     for (const ScoredMove& c : cands) {
         double bonus = forwardSteps(pos, c.move) * profile_.weights.advance;
         if (c.move.flags & (FlagCapture | FlagEnPassant)) bonus += profile_.weights.capture;
         if (givesCheck(pos, c.move)) bonus += profile_.weights.check;
-        adj.push_back(c.score.clamped(3000) + profile_.aggression * bonus);
+        adj.push_back(winChance(c.score.clamped(3000) + profile_.aggression * bonus));
     }
     const double top = *std::max_element(adj.begin(), adj.end());
     std::vector<double> weights;
     weights.reserve(adj.size());
-    for (double a : adj) weights.push_back(std::exp((a - top) / t));
+    for (double a : adj) weights.push_back(std::exp((a - top) / tau));
     std::discrete_distribution<size_t> pick(weights.begin(), weights.end());
     const size_t idx = pick(rng_);
 
-    choice.move = cands[idx].move;
-    choice.score = cands[idx].score;
-    const int loss = cands.front().score.clamped(3000) - cands[idx].score.clamped(3000);
-    if (idx == 0)
-        choice.reason = "Bester Kandidat";
-    else if (loss >= 150)
-        choice.reason = "Übersehen";
-    else if (profile_.aggression > 0.05)
-        choice.reason = "Aggressive Wahl";
-    else if (profile_.aggression < -0.05)
-        choice.reason = "Vorsichtige Wahl";
-    else
-        choice.reason = "Nicht ganz genau";
-    return choice;
+    const int loss = lossOf(cands[idx]);
+    if (idx == 0) return finish(cands[idx], "Bester Kandidat");
+    if (loss >= 150) return finish(cands[idx], "Übersehen");
+    if (profile_.aggression > 0.05) return finish(cands[idx], "Aggressive Wahl");
+    if (profile_.aggression < -0.05) return finish(cands[idx], "Vorsichtige Wahl");
+    return finish(cands[idx], "Nicht ganz genau");
 }
-
 }  // namespace chess

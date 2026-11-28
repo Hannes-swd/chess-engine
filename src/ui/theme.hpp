@@ -10,10 +10,13 @@
 
 namespace chess::ui {
 
-// Farbsystem (siehe docs/DESIGN.md): Graphit, Schiefer, Knochen, Salbei, Messing als einziger Akzent.
+// Farbsystem (siehe docs/DESIGN.md): Papier (Creme), Tinte (schwarze Linien), Orange fuer Handlungen,
+// Gelb fuer Kopfbaender. Flaechen sind flach und haben harte Konturen statt Schatten.
 // Zugbewertungen haben eigene Farben und kommen nur dort vor.
 struct Palette {
     ImVec4 bg, surface, surfaceRaised, border, text, textMuted, accent, accentText;
+    ImVec4 ink;                       // Konturen von Kaesten, Knoepfen und Trennlinien
+    ImVec4 highlight, highlightText;  // Gelb: Kopfbaender, Markierungen
     ImVec4 boardLight, boardDark, coordOnLight, coordOnDark;
     ImVec4 lastMove, selected, hint, check, arrow;
     ImVec4 whiteFill, whiteOutline, blackFill, blackOutline;
@@ -26,7 +29,8 @@ public:
     float scale = 1.0f;  // DPI-Faktor
     ImFont* body = nullptr;     // Segoe UI – Fliesstext
     ImFont* strong = nullptr;   // Segoe UI Semibold – Beschriftungen, Knoepfe
-    ImFont* heading = nullptr;  // Bahnschrift – Ueberschriften, Uhren, Elo, Genauigkeit
+    ImFont* heading = nullptr;  // Consolas Bold – Ueberschriften, Uhren, Elo, Genauigkeit
+    ImFont* display = nullptr;  // Georgia Bold – nur das Logo
     ImFont* pieces = nullptr;   // Schachsymbole (Segoe UI Symbol); nullptr -> Buchstaben
     bool hasIcons = false;
     // Liefert die Textur zu einem Bildpfad (Figurenbilder aus Plugins); 0 = nicht verfuegbar
@@ -59,6 +63,10 @@ public:
 
     // Rundes Abzeichen fuer eine Zugbewertung ("!!", Stern, "??" ...).
     void qualityBadge(ImDrawList* dl, MoveQuality q, ImVec2 center, float radius) const;
+
+    // Kasten im Hausstil: flache Flaeche mit Tinten-Kontur (keine Rundung, kein Schatten)
+    void box(ImDrawList* dl, ImVec2 a, ImVec2 b, const ImVec4& fill, float line = 1.5f) const;
+    void box(ImDrawList* dl, ImVec2 a, ImVec2 b) const { box(dl, a, b, p().surface); }
 
 private:
     Palette darkPalette_ = makeDark();

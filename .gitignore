@@ -15,3 +15,6 @@ engines/
 
 # Screenshots aus --screenshot (die fertigen Bilder liegen als PNG in docs/)
 *.bmp
+
+# Fertige Pakete (APK, ZIP) - gross, nicht ins Repository
+dist/

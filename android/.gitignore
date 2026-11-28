@@ -1,0 +1,9 @@
+# Build-Ausgaben und lokale Pfade
+.gradle/
+build/
+app/build/
+app/.cxx/
+local.properties
+*.apk
+# Stockfish (ca. 100 MB, GPL-3) nicht ins Repository: siehe android/README.md, wie man es holt
+app/src/main/jniLibs/

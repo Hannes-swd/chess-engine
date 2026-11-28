@@ -96,6 +96,10 @@ std::vector<Move> BoardView::movesBetween(const std::vector<Move>& legal, Square
     std::vector<Move> out;
     for (const Move& m : legal)
         if (m.from == from && m.to == to) out.push_back(m);
+    // Rochade auch, wenn man den Koenig auf den eigenen Turm zieht (wie auf den grossen Schachseiten)
+    if (out.empty())
+        for (const Move& m : legal)
+            if (m.from == from && (m.flags & FlagCastle) && m.rookFrom == to) out.push_back(m);
     return out;
 }
 
@@ -330,6 +334,10 @@ std::optional<Move> BoardView::draw(const Position& pos, const std::vector<Move>
                 dl->AddCircleFilled(ctr, cell_ * (0.18f + 0.08f * i), Theme::u32(c.check, 0.16f * (5 - i)));
         }
 
+    // Tinten-Rahmen ums Brett (Hausstil: harte Konturen)
+    dl->AddRect(min_, max_, Theme::u32(c.ink), 0.0f, 0,
+                std::max(1.5f, 2.0f * theme.scale));
+
     // Koordinaten am Rand
     if (ov.showCoordinates) {
         ImFont* f = theme.body ? theme.body : ImGui::GetFont();
@@ -472,7 +480,7 @@ std::optional<Move> BoardView::draw(const Position& pos, const std::vector<Move>
         ImGui::SetNextWindowPos(ImVec2(at.x, at.y), ImGuiCond_Appearing);
     }
     if (ImGui::BeginPopup("##promotion")) {
-        ImGui::TextDisabled(tr("Umwandeln in"));
+        ImGui::TextDisabled("%s", tr("Umwandeln in"));
         const Color mover = promotionChoices_.empty() ? pos.sideToMove() : pos.at(promotionChoices_.front().from).color;
         for (size_t i = 0; i < promotionChoices_.size(); ++i) {
             const Move m = promotionChoices_[i];

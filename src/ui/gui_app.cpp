@@ -141,6 +141,7 @@ void GuiApp::startNewGame() {
     lastMoveTime_ = ImGui::GetTime();
     clock_ = Clock(selectedTimeControl());
     clockHistory_.clear();
+    thinkMs_.clear();
     lastTick_ = std::chrono::steady_clock::now();
     activeProfile_ = selectedProfile_;
 
@@ -234,6 +235,9 @@ bool GuiApp::commitMove(const Move& m) {
     clock_.addIncrement(mover);
     board_.cancel();
     board_.clearAnnotations();
+    // Bedenkzeit dieses Zuges (fuer die Grafik und als [%emt] im PGN)
+    thinkMs_.resize(static_cast<size_t>(std::max(0, game_.ply() - 1)), -1);
+    thinkMs_.push_back(static_cast<int>((ImGui::GetTime() - lastMoveTime_) * 1000.0));
     lastMoveTime_ = ImGui::GetTime();
     applyPluginUi();
     return true;
@@ -306,6 +310,7 @@ void GuiApp::undo() {
         clock_.restore(clockHistory_[ply]);
         clockHistory_.resize(ply);
     }
+    if (ply < thinkMs_.size()) thinkMs_.resize(ply);
     lastTick_ = std::chrono::steady_clock::now();
     if (analysis_ && game_.ply() < analysisPly_) {
         analysis_.reset();
@@ -599,6 +604,12 @@ std::string GuiApp::pgnText() const {
         comments = pgnComments(*analysis_);
         tags.emplace_back("Annotator", analysis_->engineName);
     }
+    // Bedenkzeiten als [%emt h:mm:ss] ans Ende jedes Kommentars (liest auch Lichess)
+    if (hasThinkTimes()) {
+        comments.resize(static_cast<size_t>(game_.ply()));
+        for (size_t i = 0; i < comments.size() && i < thinkMs_.size(); ++i)
+            if (thinkMs_[i] >= 0) comments[i] += (comments[i].empty() ? "" : " ") + emtComment(thinkMs_[i]);
+    }
     return toPgn(game_, tags, comments.empty() ? nullptr : &comments);
 }
 
@@ -646,6 +657,11 @@ void GuiApp::handleShortcuts() {
     if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) flipped_ = !flipped_;
     if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) zen_ = !zen_;
     if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_H, false) && settings_.hintButton) startHint();
+    if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && mode_ == Mode::Analysis && analysis_) startTimelapse();
+    if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_T, false)) {
+        settings_.threats = !settings_.threats;
+        saveSettings();
+    }
 }
 
 void GuiApp::frame() {
@@ -658,6 +674,17 @@ void GuiApp::frame() {
     if (game_.outcome().over() && savedGen_ != generation_) savePgn(true);
     rateFinishedGame();
     tickDrill();
+    // Nachspielen / Zeitraffer: Zuege laufen von selbst ab, ein Klick oder eine Pfeiltaste haelt an
+    if (autoplay_) {
+        const int stopAt = autoplayTarget_ >= 0 ? std::min(autoplayTarget_, game_.ply()) : game_.ply();
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_RightArrow) ||
+            viewPly() >= stopAt)
+            autoplay_ = false;
+        else if (ImGui::GetTime() >= autoplayAt_) {
+            setView(viewPly() + 1);
+            autoplayAt_ = ImGui::GetTime() + autoplayStep_;
+        }
+    }
     // Klang am Partieende und Ticken in den letzten 10 Sekunden der eigenen Uhr
     if (game_.outcome().over() && endSoundGen_ != generation_ && game_.ply() > 0) {
         endSoundGen_ = generation_;
@@ -698,10 +725,17 @@ void GuiApp::frame() {
 
     const float s = theme_.scale;
     const ImVec2 full = ImGui::GetContentRegionAvail();
+    // Schmales Hochformat (Handy): eigenes Layout mit Navigation unten
+    narrow_ = full.x < 760.0f * s;
+    if (narrow_) {
+        framePhone(full);
+        ImGui::End();
+        return;
+    }
     const float topH = zen_ ? 0.0f : 56.0f * s;
     const float navW = zen_ ? 0.0f : (settings_.sidebarExpanded ? 204.0f : 66.0f) * s;
-    const float margin = zen_ ? 0.0f : 14.0f * s;
-    const float panelW = zen_ ? 0.0f : std::min(396.0f * s, full.x * 0.34f);
+    const float margin = 0.0f;  // Panel liegt buendig an, getrennt durch eine Tinten-Linie
+    const float panelW = zen_ ? 0.0f : std::min(420.0f * s, full.x * 0.36f);
     const ImGuiWindowFlags still = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 
     if (!zen_) {
@@ -719,12 +753,35 @@ void GuiApp::frame() {
         ImGui::PopStyleColor();
     }
 
-    // Startseite: volle Breite, ohne Brett und rechtes Panel
-    if (mode_ == Mode::Home && !zen_) {
+    // Bereiche ohne Brett (Start, Bots, Partien, Statistik, Einstellungen, Training-Uebersicht):
+    // volle Breite fuer Inhalt und Grafiken statt eines leeren Bretts
+    if (isPageMode()) {
         ImGui::SetCursorPos(ImVec2(navW, topH));
-        ImGui::BeginChild("##home", ImVec2(full.x - navW, full.y - topH), ImGuiChildFlags_None);
-        drawHome();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::BeginChild("##page", ImVec2(full.x - navW, full.y - topH), ImGuiChildFlags_None);
+        ImGui::PopStyleVar();
+        switch (mode_) {
+            case Mode::Home: drawHome(); break;
+            case Mode::Bots: pageBots(); break;
+            case Mode::Games: pageGames(); break;
+            case Mode::Stats: pageStats(); break;
+            case Mode::Settings: pageSettings(); break;
+            case Mode::Training: pageTraining(); break;
+            default: break;
+        }
+        if (pageScroll_ >= 0 && ImGui::GetFrameCount() > 3) {  // erst scrollen, wenn die Seite ihre Hoehe kennt
+            ImGui::SetScrollY(pageScroll_ * theme_.scale);
+            pageScroll_ = -1;
+        }
         ImGui::EndChild();
+        if (ImGui::GetTime() < statusUntil_) {  // Statusmeldung unten rechts, wie sonst im Panel
+            const ImVec2 ts = ImGui::CalcTextSize(status_.c_str());
+            const ImVec2 wp = ImGui::GetWindowPos();
+            ImDrawList* fg = ImGui::GetForegroundDrawList();
+            const ImVec2 b1(wp.x + full.x - 20 * s, wp.y + full.y - 20 * s), b0(b1.x - ts.x - 32 * s, b1.y - ts.y - 20 * s);
+            theme_.box(fg, b0, b1, theme_.p().highlight, 1.5f);
+            fg->AddText(ImVec2(b0.x + 16 * s, b0.y + 10 * s), Theme::u32(theme_.p().highlightText), status_.c_str());
+        }
         ImGui::End();
         return;
     }
@@ -740,13 +797,15 @@ void GuiApp::frame() {
     if (!zen_) {
         ImGui::SetCursorPos(ImVec2(full.x - panelW - margin, topH + margin));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, theme_.p().surface);
-        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12.0f * s);
         ImGui::BeginChild("##panel", ImVec2(panelW, full.y - topH - 2 * margin),
                           ImGuiChildFlags_AlwaysUseWindowPadding, still);
         drawRightPanel();
         ImGui::EndChild();
-        ImGui::PopStyleVar();
         ImGui::PopStyleColor();
+        const ImVec2 wp = ImGui::GetWindowPos();
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(wp.x + full.x - panelW, wp.y + topH),
+                                            ImVec2(wp.x + full.x - panelW, wp.y + full.y), Theme::u32(theme_.p().ink),
+                                            1.5f * s);
     }
     ImGui::End();
 }
@@ -810,6 +869,9 @@ void GuiApp::drawBoardArea() {
                 ov.arrows.push_back({r->best, Theme::u32(theme_.p().arrow)});
         // Tipp in Messing (wie die Analyse) – Gruen bleibt den eigenen Pfeilen vorbehalten
         if (const auto h = currentHint(); h && isLive()) ov.arrows.push_back({*h, Theme::u32(theme_.p().arrow)});
+        // Bedrohungen: was der Gegner gerade schlagen koennte (rot)
+        if (settings_.threats && isLive() && !out.over())
+            for (const Move& t : threatMoves()) ov.arrows.push_back({t, Theme::u32(theme_.p().qBlunder, 0.62f)});
         // Bewertungs-Abzeichen auf dem Zielfeld des letzten Zuges
         if (settings_.moveMarks && ply > 0)
             if (const MoveReview* r = reviewFor(ply - 1)) {
@@ -842,7 +904,7 @@ void GuiApp::drawBoardArea() {
     drawPlayerBar(opposite(top), ImVec2(bmin.x, bmax.y + gap), ImVec2(bmax.x, bmax.y + gap + barH));
     if (hasEval) drawEvalBar(ImVec2(bmin.x - evalW, bmin.y), ImVec2(bmin.x - gap, bmax.y));
 
-    if (out.over() && isLive() && !resultDismissed_) drawResultCard();
+    if (out.over() && isLive() && !resultDismissed_ && !narrow_) drawResultCard(board_.boardMin(), board_.boardMax());
 
     if (zen_) {
         ImGui::SetCursorScreenPos(ImVec2(origin.x + avail.x - ImGui::GetFrameHeight() * 1.3f, origin.y));
@@ -866,7 +928,7 @@ void GuiApp::drawPlayerBar(Color side, ImVec2 min, ImVec2 max) {
         drawBotAvatar(dl, av, r, &bot_->profile());
     } else {
         dl->AddCircleFilled(av, r, Theme::u32(side == Color::White ? c.whiteFill : c.blackFill));
-        dl->AddCircle(av, r, Theme::u32(c.textMuted, 0.6f), 0, 1.0f * s);
+        dl->AddCircle(av, r, Theme::u32(c.ink), 0, 1.3f * s);
     }
     if (toMove) dl->AddCircle(av, r + 3.5f * s, Theme::u32(c.accent), 0, 2.0f * s);
 
@@ -924,7 +986,7 @@ void GuiApp::drawClock(Color side, ImVec2 min, ImVec2 max) {
     } else if (ms == 0) {
         fg = c.qBlunder;
     }
-    dl->AddRectFilled(bmin, bmax, Theme::u32(bg), 6 * s);
+    dl->AddRectFilled(bmin, bmax, Theme::u32(bg), 0.0f);
     dl->AddText(font, fs, ImVec2(bmax.x - 14 * s - ts.x, (bmin.y + bmax.y - ts.y) * 0.5f), Theme::u32(fg),
                 text.c_str());
 }
@@ -949,79 +1011,216 @@ void GuiApp::drawEvalBar(ImVec2 min, ImVec2 max) {
         dl->AddRectFilled(min, ImVec2(max.x, min.y + whiteH), Theme::u32(c.whiteFill), r);
     else
         dl->AddRectFilled(ImVec2(min.x, max.y - whiteH), max, Theme::u32(c.whiteFill), r);
-    dl->AddRect(min, max, Theme::u32(c.border), r);
+    dl->AddRect(min, max, Theme::u32(c.ink), r, 0, 1.3f * theme_.scale);  // Bewertungsbalken: Rand auch im Dunklen sichtbar
 
     if (ImGui::IsMouseHoveringRect(min, max)) ImGui::SetTooltip(tr("Bewertung: %s"), score->toString().c_str());
 }
 
-void GuiApp::drawResultCard() {
+void GuiApp::drawResultCard(ImVec2 bmin, ImVec2 bmax) {
+    // bmin/bmax: Bereich, ueber dem das Fenster liegt (PC: das Brett, Handy: der ganze Bildschirm)
     const Palette& c = theme_.p();
     const float s = theme_.scale;
     const GameOutcome out = game_.outcome();
-    const ImVec2 bmin = board_.boardMin(), bmax = board_.boardMax();
-    const float w = std::min(400.0f * s, (bmax.x - bmin.x) * 0.88f);
-    const float h = 214.0f * s;
-    const ImVec2 min((bmin.x + bmax.x - w) * 0.5f, (bmin.y + bmax.y - h) * 0.5f);
-    const ImVec2 max(min.x + w, min.y + h);
-    const float pad = 22 * s;
-
+    const float w = std::min(470.0f * s, (bmax.x - bmin.x) * 0.94f);
+    const float pad = 20 * s;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(bmin, bmax, Theme::u32(c.bg, 0.45f));
-    // Weicher Schatten, damit die Karte ueber dem Brett liegt statt darin zu kleben
-    for (int i = 4; i >= 1; --i)
-        dl->AddRectFilled(ImVec2(min.x - i * 2 * s, min.y - i * s), ImVec2(max.x + i * 2 * s, max.y + i * 3 * s),
-                          IM_COL32(0, 0, 0, 18), 16 * s);
-    dl->AddRectFilled(min, max, Theme::u32(c.surface), 14 * s);
-    dl->AddRect(min, max, Theme::u32(c.border), 14 * s);
-
-    // Ergebnis gross in Bahnschrift, daneben Titel und Grund
     ImFont* hf = theme_.heading ? theme_.heading : ImGui::GetFont();
-    const std::string score = out.result == GameResult::WhiteWins   ? "1–0"
-                              : out.result == GameResult::BlackWins ? "0–1"
-                                                                    : "½–½";
-    const ImVec2 ssz = hf->CalcTextSizeA(46 * s, FLT_MAX, 0.0f, score.c_str());
-    dl->AddText(hf, 46 * s, ImVec2(min.x + pad, min.y + pad - 4 * s), Theme::u32(c.accent), score.c_str());
-    const float tx = min.x + pad + ssz.x + 18 * s;
-    dl->AddText(hf, 26 * s, ImVec2(tx, min.y + pad), Theme::u32(c.text), resultTitle(out).c_str());
-    dl->AddText(ImGui::GetFont(), 16 * s, ImVec2(tx, min.y + pad + 30 * s), Theme::u32(c.textMuted), tr(out.reason).c_str());
+    ImFont* sf = theme_.strong ? theme_.strong : ImGui::GetFont();
+    ImFont* f = ImGui::GetFont();
 
-    // Elo-Aenderung oder warum nicht gewertet wurde
-    const float rowY = min.y + pad + ssz.y + 10 * s;
-    if (ratedGen_ == generation_ && isRated() && game_.ply() >= 2) {
-        const ImVec4 col = lastRatedDelta_ > 0 ? c.qBest : lastRatedDelta_ < 0 ? c.qBlunder : c.textMuted;
-        const std::string elo = std::to_string(player_.rating);
-        const std::string delta = (lastRatedDelta_ >= 0 ? "+" : "-") + std::to_string(std::abs(lastRatedDelta_));
-        Theme::glyphCentered(dl, theme_.body, 22 * s, ImVec2(min.x + pad + 11 * s, rowY + 12 * s), Theme::u32(c.accent),
-                             icon::rating);
-        dl->AddText(hf, 22 * s, ImVec2(min.x + pad + 28 * s, rowY), Theme::u32(c.text), elo.c_str());
-        const float ew = hf->CalcTextSizeA(22 * s, FLT_MAX, 0.0f, elo.c_str()).x;
-        dl->AddText(hf, 20 * s, ImVec2(min.x + pad + 36 * s + ew, rowY + 1 * s), Theme::u32(col), delta.c_str());
-    } else if (bot_) {
-        dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(min.x + pad, rowY + 3 * s), Theme::u32(c.textMuted),
-                    (tr("Ungewertet: ") + unratedReason()).c_str());
+    // Aus wessen Sicht? Gegen einen Bot: deine; zu zweit: neutral
+    const Color you = bot_ ? opposite(botColor_) : Color::White;
+    const bool draw = out.result == GameResult::Draw;
+    const bool youWon = bot_ && ((out.result == GameResult::WhiteWins && you == Color::White) ||
+                                 (out.result == GameResult::BlackWins && you == Color::Black));
+    const bool youLost = bot_ && !draw && !youWon;
+    std::string title = resultTitle(out);
+    if (bot_) title = youWon ? tr("Gewonnen!") : youLost ? tr("Verloren") : tr("Remis");
+    const ImVec4 band = youWon ? c.qBest : youLost ? c.qBlunder : c.highlight;
+    const ImU32 bandText = (youWon || youLost) ? IM_COL32(255, 255, 255, 255) : Theme::u32(c.highlightText);
+
+    const bool analysed = analysis_ && analysisPly_ >= game_.ply() && game_.ply() >= 2;
+    const bool rated = ratedGen_ == generation_ && isRated() && game_.ply() >= 2;
+    const float bandH = 86 * s, playersH = 92 * s, eloH = (bot_ ? 78 * s : 0), accH = (analysed || analysisRunning() ? 60 * s : 0);
+    // Handy: vier Knoepfe in zwei Reihen statt drei plus Link
+    const float buttonsH = narrow_ ? 40 * s + 8 * s + 40 * s + 8 * s : 40 * s + 34 * s;
+    const float h = bandH + playersH + eloH + accH + 44 * s + 8 * s + buttonsH + pad;
+    const ImVec2 min((bmin.x + bmax.x - w) * 0.5f, std::max(bmin.y + 8 * s, (bmin.y + bmax.y - h) * 0.5f));
+    const ImVec2 max(min.x + w, min.y + h);
+
+    dl->AddRectFilled(bmin, bmax, Theme::u32(c.bg, 0.55f));
+    dl->AddRectFilled(ImVec2(min.x + 6 * s, min.y + 6 * s), ImVec2(max.x + 6 * s, max.y + 6 * s), Theme::u32(c.ink));  // harter Versatz-Schatten
+    theme_.box(dl, min, max, c.surface, 2.0f);
+
+    // --- Kopfband: Ergebnis und Grund ---------------------------------------------------------
+    dl->AddRectFilled(min, ImVec2(max.x, min.y + bandH), Theme::u32(band));
+    dl->AddLine(ImVec2(min.x, min.y + bandH), ImVec2(max.x, min.y + bandH), Theme::u32(c.ink), 2.0f * s);
+    Theme::glyphCentered(dl, theme_.body, 34 * s, ImVec2(min.x + pad + 17 * s, min.y + bandH * 0.5f), bandText,
+                         youWon ? icon::trophy : youLost ? icon::flag : icon::draw);
+    dl->AddText(hf, 32 * s, ImVec2(min.x + pad + 46 * s, min.y + 14 * s), bandText, title.c_str());
+    dl->AddText(f, 15 * s, ImVec2(min.x + pad + 46 * s, min.y + 54 * s), bandText, tr(out.reason).c_str());
+
+    // --- Spieler links und rechts, Ergebnis in der Mitte -----------------------------------------
+    {
+        const float y = min.y + bandH + 14 * s;
+        const std::string score = out.result == GameResult::WhiteWins ? "1 – 0" : out.result == GameResult::BlackWins ? "0 – 1" : "½ – ½";
+        const ImVec2 ss = hf->CalcTextSizeA(30 * s, FLT_MAX, 0.0f, score.c_str());
+        dl->AddText(hf, 30 * s, ImVec2((min.x + max.x - ss.x) * 0.5f, y + 18 * s), Theme::u32(c.text), score.c_str());
+        auto player = [&](Color side, bool left) {
+            const float r = 24 * s;
+            const float cx = left ? min.x + pad + r : max.x - pad - r;
+            const ImVec2 ctr(cx, y + r);
+            const bool isBot = bot_ && side == botColor_;
+            if (isBot) {
+                drawBotAvatar(dl, ctr, r, &bot_->profile());
+            } else {
+                PieceType king;
+                king.id = "king", king.symbol = 'K', king.royal = true;
+                dl->AddCircleFilled(ctr, r, Theme::u32(c.surfaceRaised));
+                BoardView::drawPiece(dl, theme_, king, side, ctr, r * 1.6f);
+            }
+            const bool winner = (out.result == GameResult::WhiteWins && side == Color::White) ||
+                                (out.result == GameResult::BlackWins && side == Color::Black);
+            dl->AddCircle(ctr, r + 1.5f * s, Theme::u32(winner ? c.qBest : c.ink), 0, (winner ? 3.5f : 1.5f) * s);
+            const std::string name = playerName(side);
+            const ImVec2 ns = sf->CalcTextSizeA(15 * s, FLT_MAX, 0.0f, name.c_str());
+            const float nx = std::clamp(cx - ns.x * 0.5f, min.x + 8 * s, max.x - 8 * s - ns.x);
+            dl->AddText(sf, 15 * s, ImVec2(nx, y + 2 * r + 8 * s), Theme::u32(c.text), name.c_str());
+        };
+        player(Color::White, true);
+        player(Color::Black, false);
+    }
+    float y = min.y + bandH + playersH;
+
+    // --- Elo: vorher -> nachher, Aenderung gross -------------------------------------------------
+    if (bot_) {
+        const ImVec2 a(min.x + pad, y), b(max.x - pad, y + eloH - 12 * s);
+        theme_.box(dl, a, b, c.bg, 1.5f);
+        if (rated) {
+            const ImVec4 col = lastRatedDelta_ > 0 ? c.qBest : lastRatedDelta_ < 0 ? c.qBlunder : c.textMuted;
+            const std::string delta = (lastRatedDelta_ >= 0 ? "+" : "-") + std::to_string(std::abs(lastRatedDelta_));
+            const std::string change = std::to_string(player_.rating - lastRatedDelta_) + "  →  " + std::to_string(player_.rating);
+            Theme::glyphCentered(dl, theme_.body, 26 * s, ImVec2(a.x + 24 * s, (a.y + b.y) * 0.5f), Theme::u32(c.accent), icon::rating);
+            dl->AddText(f, 13 * s, ImVec2(a.x + 46 * s, a.y + 9 * s), Theme::u32(c.textMuted), tr("Deine Elo"));
+            dl->AddText(hf, 22 * s, ImVec2(a.x + 46 * s, a.y + 28 * s), Theme::u32(c.text), change.c_str());
+            const ImVec2 ds = hf->CalcTextSizeA(36 * s, FLT_MAX, 0.0f, delta.c_str());
+            dl->AddText(hf, 36 * s, ImVec2(b.x - 14 * s - ds.x, (a.y + b.y - ds.y) * 0.5f), Theme::u32(col), delta.c_str());
+        } else {
+            Theme::glyphCentered(dl, theme_.body, 24 * s, ImVec2(a.x + 24 * s, (a.y + b.y) * 0.5f), Theme::u32(c.textMuted), icon::unrated);
+            dl->AddText(sf, 15 * s, ImVec2(a.x + 46 * s, a.y + 12 * s), Theme::u32(c.text), tr("Ungewertet"));
+            dl->AddText(f, 13.5f * s, ImVec2(a.x + 46 * s, a.y + 34 * s), Theme::u32(c.textMuted), unratedReason().c_str());
+        }
+        y += eloH;
     }
 
-    // Aktionen
-    ImGui::SetCursorScreenPos(ImVec2(min.x + pad, max.y - pad - 44 * s));
+    // --- Genauigkeit aus der automatischen Analyse ----------------------------------------------
+    if (analysed) {
+        const PlayerSummary& me = analysis_->summary(you);
+        const PlayerSummary& op = analysis_->summary(opposite(you));
+        const float colW = (w - 2 * pad) / 2;
+        auto stat = [&](float x, const PlayerSummary& ps, const std::string& who) {
+            const std::string acc = std::to_string(static_cast<int>(std::lround(ps.accuracy))) + "%";
+            dl->AddText(hf, 26 * s, ImVec2(x, y), Theme::u32(c.text), acc.c_str());
+            const std::string sub = who + "   " + std::to_string(ps.counts[static_cast<size_t>(MoveQuality::Blunder)]) + " ?? " +
+                                    std::to_string(ps.counts[static_cast<size_t>(MoveQuality::Mistake)]) + " ?";
+            dl->AddText(f, 13 * s, ImVec2(x, y + 32 * s), Theme::u32(c.textMuted), sub.c_str());
+        };
+        stat(min.x + pad, me, bot_ ? std::string(tr("Du")) : playerName(Color::White));
+        stat(min.x + pad + colW, op, playerName(opposite(you)));
+        y += accH;
+    } else if (analysisRunning()) {
+        const int done = progressDone_->load(), total = std::max(1, progressTotal_->load());
+        dl->AddText(f, 14 * s, ImVec2(min.x + pad, y + 4 * s), Theme::u32(c.textMuted), tr("Stockfish bewertet die Partie …"));
+        const ImVec2 m0(min.x + pad, y + 28 * s), m1(max.x - pad, y + 38 * s);
+        dl->AddRectFilled(m0, ImVec2(m0.x + (m1.x - m0.x) * done / total, m1.y), Theme::u32(c.accent));
+        dl->AddRect(m0, m1, Theme::u32(c.ink), 0.0f, 0, 1.0f * s);
+        y += accH;
+    }
+
+    // --- Aktionen ------------------------------------------------------------------------------
     ImGui::PushFont(theme_.strong, 0.0f);
-    if (primaryButton((std::string(icon::analysis) + tr("  Analysieren")).c_str(), ImVec2(0, 44 * s))) {
-        startAnalysis();
+    ImGui::SetCursorScreenPos(ImVec2(min.x + pad, y));
+    const bool rematch = bot_ != nullptr;
+    if (primaryButton((std::string(rematch ? icon::refresh : icon::add) + "  " + (rematch ? tr("Revanche") : tr("Neue Partie"))).c_str(),
+                      ImVec2(w - 2 * pad, 44 * s))) {
+        if (rematch) {
+            selectedProfile_ = activeProfile_;
+            if (colorChoice_ == 0) colorChoice_ = 1;  // Farben tauschen
+            else if (colorChoice_ == 1) colorChoice_ = 0;
+        }
+        startNewGame();
+        mode_ = Mode::Play;
+        playTab_ = 1;
+    }
+    if (rematch && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Gleicher Gegner, gleiche Bedenkzeit, Farben getauscht"));
+    y += 44 * s + 8 * s;
+    // Aktionen als Lambdas, damit PC (eine Reihe + Link) und Handy (2 x 2) dieselben Wege nehmen
+    auto doReplay = [&] {
+        resultDismissed_ = true;
+        setView(0);
+        autoplay_ = true;
+        autoplayTarget_ = -1;
+        autoplayStep_ = 0.9;
+        autoplayAt_ = ImGui::GetTime() + 0.6;
+    };
+    auto doAnalysis = [&] {
+        if (!analysis_ && !analysisRunning()) startAnalysis();
         mode_ = Mode::Analysis;
         resultDismissed_ = true;
+    };
+    auto doNew = [&] {
+        resultDismissed_ = true;
+        mode_ = Mode::Play;
+        playTab_ = 0;  // Gegner, Zeit und Farbe neu waehlen
+    };
+    auto doHome = [&] {
+        resultDismissed_ = true;
+        mode_ = Mode::Home;
+    };
+    const std::string lReplay = std::string(icon::playCircle) + " " + tr("Nachspielen");
+    const std::string lAnalysis = std::string(icon::analysis) + " " + tr("Analyse");
+    const std::string lNew = std::string(icon::add) + " " + tr("Neu");
+    if (narrow_) {
+        const float bw = (w - 2 * pad - 8 * s) / 2;
+        ImGui::SetCursorScreenPos(ImVec2(min.x + pad, y));
+        if (ImGui::Button(lReplay.c_str(), ImVec2(bw, 40 * s))) doReplay();
+        ImGui::SameLine(0, 8 * s);
+        if (ImGui::Button(lAnalysis.c_str(), ImVec2(bw, 40 * s))) doAnalysis();
+        y += 40 * s + 8 * s;
+        ImGui::SetCursorScreenPos(ImVec2(min.x + pad, y));
+        if (ImGui::Button(lNew.c_str(), ImVec2(bw, 40 * s))) doNew();
+        ImGui::SameLine(0, 8 * s);
+        if (ImGui::Button((std::string(icon::home) + " " + tr("Start")).c_str(), ImVec2(bw, 40 * s))) doHome();
+        ImGui::PopFont();
+    } else {
+        // "Nachspielen" ist das laengste Wort: etwas breiter, "Neu" schmaler
+        const float rowW = w - 2 * pad - 2 * 8 * s;
+        const float bw1 = rowW * 0.40f, bw2 = rowW * 0.34f, bw3 = rowW - bw1 - bw2;
+        ImGui::SetCursorScreenPos(ImVec2(min.x + pad, y));
+        if (ImGui::Button(lReplay.c_str(), ImVec2(bw1, 40 * s))) doReplay();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Die Partie Zug für Zug ablaufen lassen – ein Klick hält an"));
+        ImGui::SameLine(0, 8 * s);
+        if (ImGui::Button(lAnalysis.c_str(), ImVec2(bw2, 40 * s))) doAnalysis();
+        ImGui::SameLine(0, 8 * s);
+        if (ImGui::Button(lNew.c_str(), ImVec2(bw3, 40 * s))) doNew();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Neue Partie einrichten: Gegner, Zeit, Farbe"));
+        ImGui::PopFont();
+        y += 40 * s + 6 * s;
+        ImGui::SetCursorScreenPos(ImVec2(min.x + pad, y));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        if (ImGui::Button((std::string(icon::prev) + "  " + tr("Zurück zur Startseite")).c_str())) doHome();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
     }
-    ImGui::SameLine();
-    if (ImGui::Button((std::string(icon::refresh) + tr("  Neue Partie")).c_str(), ImVec2(0, 44 * s))) startNewGame();
-    ImGui::PopFont();
-
-    // Schliessen dezent oben rechts
+    // Schliessen oben rechts im Kopfband
     const float btn = 22.0f * s + 2 * ImGui::GetStyle().FramePadding.y;
     ImGui::SetCursorScreenPos(ImVec2(max.x - btn - 8 * s, min.y + 8 * s));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_Text, c.textMuted);
-    if (iconButton("##closecard", icon::close, tr("Schließen"))) resultDismissed_ = true;
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(bandText));
+    if (iconButton("##closecard", icon::close, tr("Schließen – das Ergebnis bleibt oben in der Leiste"))) resultDismissed_ = true;
     ImGui::PopStyleColor(2);
 }
-
 // ===========================================================================
 // Seitenpanel
 // ===========================================================================
@@ -1056,8 +1255,8 @@ bool GuiApp::card(const char* id, const std::string& title, const std::string& c
     const ImVec4 bg = selected ? ImVec4(c.accent.x, c.accent.y, c.accent.z, 0.13f)
                                : (hovered ? c.surfaceRaised : ImVec4(c.surfaceRaised.x, c.surfaceRaised.y,
                                                                      c.surfaceRaised.z, 0.55f));
-    dl->AddRectFilled(p0, p1, Theme::u32(bg), 9 * s);
-    if (selected) dl->AddRect(p0, p1, Theme::u32(c.accent), 9 * s, 0, 1.5f * s);
+    dl->AddRectFilled(p0, p1, Theme::u32(bg), 0.0f);
+    if (selected) dl->AddRect(p0, p1, Theme::u32(c.accent), 0.0f, 0, 1.5f * s);
 
     ImFont* font = ImGui::GetFont();
     const float fs = ImGui::GetFontSize();
@@ -1092,16 +1291,15 @@ void GuiApp::applyTheme() {
     theme_.apply();
 }
 
-void GuiApp::tabSettings() {
+bool GuiApp::settingsPart(int part) {
     const float s = theme_.scale;
-    const ImVec4 accentSoft(theme_.p().accent.x, theme_.p().accent.y, theme_.p().accent.z, 0.30f);
+    const ImVec4 accentSoft = theme_.p().accent;  // gewaehlte Option: orange gefuellt
     bool changed = false;
     auto option = [&](const char* label, bool* value, const char* help) {
         changed |= toggleRow(label, value, help);
     };
 
-    ImGui::BeginChild("##settings", ImVec2(0, 0), ImGuiChildFlags_None);
-    ImGui::Dummy(ImVec2(0, 2 * s));
+    if (part == 0) {
     sectionTitle(tr("Sprache"));
     {
         const float w2 = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
@@ -1130,6 +1328,7 @@ void GuiApp::tabSettings() {
         {tr("Ohne Hilfen"), AssistSettings::none(), tr("Wie im Turnier: keine Punkte, Tipps, Zurücknehmen oder Bewertungen")},
     };
     const float w3 = (ImGui::GetContentRegionAvail().x - 2 * ImGui::GetStyle().ItemSpacing.x) / 3;
+    if (narrow_) ImGui::PushFont(nullptr, 14.5f);  // Handy: "Ohne Hilfen" passt sonst nicht in ein Drittel
     for (int i = 0; i < 3; ++i) {
         if (i) ImGui::SameLine();
         const bool active = settings_.sameAssists(presets[i].value);
@@ -1154,6 +1353,7 @@ void GuiApp::tabSettings() {
         if (active) ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", presets[i].help);
     }
+    if (narrow_) ImGui::PopFont();
 
     sectionTitle(tr("Beim Ziehen"));
     option(tr("Mögliche Züge anzeigen (Punkte)"), &settings_.legalMoves,
@@ -1176,19 +1376,35 @@ void GuiApp::tabSettings() {
     option(tr("Bewertung des Bots anzeigen"), &settings_.botInfo,
            tr("Begründung und Stellungsbewertung nach jedem Bot-Zug – verrät, wer besser steht."));
     option(tr("Eigene Pfeile & Kreise (Rechtsklick)"), &settings_.annotations, nullptr);
+    option(tr("Bedrohungen als rote Pfeile (T)"), &settings_.threats,
+           tr("Zeigt alles, was der Gegner gerade schlagen könnte – so übersiehst du keine Gabel und keine hängende Figur."));
     option(tr("Züge vormerken, während der Bot denkt"), &settings_.premoves,
            tr("Eigene Figur ziehen, solange der Bot am Zug ist: Der Zug wird blau vorgemerkt und sofort ausgeführt, wenn er danach noch erlaubt ist. Rechtsklick hebt ihn auf."));
 
+    }
+    if (part == 1) {
     sectionTitle(tr("Analyse"));
     option(tr("Bewertungsbalken neben dem Brett"), &settings_.evalBar, nullptr);
     option(tr("Besten Zug als Pfeil zeigen"), &settings_.bestArrow, nullptr);
     option(tr("?!  ?  ??  in der Zugliste"), &settings_.moveMarks, nullptr);
 
+    }
+    if (part == 2) {
+    // Vorschau: so sieht das Brett mit der aktuellen Wahl aus
+    {
+        Position demo = Game().position();
+        for (const char* san : {"e4", "e5", "Nf3", "Nc6", "Bc4", "Nf6"})
+            if (auto m = parseMove(demo, san)) demo.makeMove(*m);
+        const float bs = std::min(ImGui::GetContentRegionAvail().x, 340 * s);
+        const ImVec2 b0 = ImGui::GetCursorScreenPos();
+        drawMiniBoard(ImGui::GetWindowDrawList(), demo, b0, bs);
+        ImGui::Dummy(ImVec2(bs, bs + 4 * s));
+    }
     sectionTitle(tr("Brett"));
     {
         // Kleine Vorschau je Design: 2 x 2 Felder
         const auto& themes = Theme::boardThemes();
-        const int perRow = 3;
+        const int perRow = narrow_ ? 2 : 3;  // Handy: zwei pro Reihe, sonst laufen die Namen ueber den Rand
         const float gapX = 6 * s;
         const float tw = (ImGui::GetContentRegionAvail().x - (perRow - 1) * gapX) / perRow;
         const float th = 58 * s;
@@ -1215,7 +1431,7 @@ void GuiApp::tabSettings() {
             const bool sel = settings_.boardTheme == i;
             if (sel || hovered)
                 dl->AddRect(p0, ImVec2(p0.x + tw, p0.y + th),
-                            Theme::u32(sel ? theme_.p().accent : theme_.p().border), 8 * s, 0, sel ? 1.5f * s : 1.0f * s);
+                            Theme::u32(sel ? theme_.p().ink : theme_.p().border), 0.0f, 0, sel ? 2.5f * s : 1.0f * s);
             dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(b0.x + 2 * q + 8 * s, p0.y + th * 0.5f - 9 * s),
                         Theme::u32(sel ? theme_.p().text : theme_.p().textMuted), tr(themes[static_cast<size_t>(i)].name));
         }
@@ -1244,9 +1460,9 @@ void GuiApp::tabSettings() {
             ImGui::PopID();
             ImDrawList* dl = ImGui::GetWindowDrawList();
             const bool sel = settings_.pieceSet == i;
-            dl->AddRectFilled(p0, ImVec2(p0.x + tw, p0.y + th), Theme::u32(theme_.p().boardLight, 0.9f), 8 * s);
+            dl->AddRectFilled(p0, ImVec2(p0.x + tw, p0.y + th), Theme::u32(theme_.p().boardLight, 0.9f), 0.0f);
             if (sel || hovered)
-                dl->AddRect(p0, ImVec2(p0.x + tw, p0.y + th), Theme::u32(sel ? theme_.p().accent : theme_.p().border), 8 * s,
+                dl->AddRect(p0, ImVec2(p0.x + tw, p0.y + th), Theme::u32(sel ? theme_.p().ink : theme_.p().border), 0.0f,
                             0, sel ? 2.0f * s : 1.0f * s);
             theme_.pieceSet = i;
             const float cell = 34 * s;
@@ -1255,19 +1471,21 @@ void GuiApp::tabSettings() {
             theme_.pieceSet = keepSet;
             const ImVec2 ns = ImGui::GetFont()->CalcTextSizeA(14 * s, FLT_MAX, 0.0f, names[i]);
             dl->AddText(ImGui::GetFont(), 14 * s, ImVec2(p0.x + (tw - ns.x) * 0.5f, p0.y + th - 20 * s),
-                        Theme::u32(sel ? theme_.p().bg : theme_.p().bg, sel ? 1.0f : 0.75f), names[i]);
+                        Theme::u32(theme_.p().coordOnLight, sel ? 1.0f : 0.8f), names[i]);  // lesbar auf dem hellen Feld
         }
     }
 
+    if (toggleRow(tr("Dunkles Design"), &settings_.darkTheme)) {
+        applyTheme();
+        changed = true;
+    }
+    }
+    if (part == 1) {
     sectionTitle(tr("Darstellung und Klang"));
     option(tr("Figuren gleiten lassen"), &settings_.animations, tr("Kurze Bewegung statt Springen, auch beim Nachspielen."));
     option(tr("Klänge"), &settings_.sounds, tr("Leise Klänge für Zug, Schlag, Schach, Zeitnot und Partieende."));
     option(tr("Partie nach dem Ende automatisch analysieren"), &settings_.autoAnalyse, nullptr);
     option(tr("Koordinaten am Brettrand"), &settings_.coordinates, nullptr);
-    if (toggleRow(tr("Dunkles Design"), &settings_.darkTheme)) {
-        applyTheme();
-        changed = true;
-    }
 
     sectionTitle(tr("Engine"));
     ImGui::PushTextWrapPos(0);
@@ -1292,14 +1510,15 @@ void GuiApp::tabSettings() {
     }
 
     ImGui::Dummy(ImVec2(0, 4 * s));
-    ImGui::TextDisabled(tr("Wird automatisch gespeichert."));
-    ImGui::EndChild();
+    ImGui::TextDisabled("%s", tr("Wird automatisch gespeichert."));
+    }
 
     if (changed) {
         saveSettings();
         if (!settings_.hintButton) hint_.reset();
         board_.cancel();
     }
+    return changed;
 }
 
 void GuiApp::botEditor() {
@@ -1336,12 +1555,14 @@ void GuiApp::botEditor() {
         changed = true;
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(tr("Der Bot schaut nur so weit voraus wie ein Spieler dieser Elo, wählt öfter einen schwächeren Zug und patzt gelegentlich."));
+        ImGui::SetTooltip("%s", tr("Der Bot schaut nur so weit voraus wie ein Spieler dieser Elo, wählt öfter einen schwächeren Zug und patzt gelegentlich."));
     if (human) {
         changed |= ImGui::SliderInt("##strength", &p.strength, 400, 3000, tr("Ziel-Elo %d"));
         const StrengthModel m = strengthModel(p.strength);
+        ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled(tr("Schaut %d Halbzüge voraus, Aussetzer bei etwa %d %% der Züge"), m.depth,
                             static_cast<int>(std::lround(m.blunder * 100)));
+        ImGui::PopTextWrapPos();
     } else {
         bool useElo = p.elo > 0;
         if (toggleRow(tr("Stockfish auf Elo begrenzen"), &useElo)) {
@@ -1352,7 +1573,7 @@ void GuiApp::botEditor() {
             changed |= ImGui::SliderInt("##elo", &p.elo, 1320, 3190, tr("Elo %d"));
         else
             changed |= ImGui::SliderInt("##skill", &p.skill, 0, 20, tr("Stufe %d / 20"));
-        if (!stockfish_) ImGui::TextDisabled(tr("Stufe und Elo-Begrenzung wirken nur mit Stockfish."));
+        if (!stockfish_) ImGui::TextDisabled("%s", tr("Stufe und Elo-Begrenzung wirken nur mit Stockfish."));
     }
 
     sectionTitle(tr("Spielstil"));

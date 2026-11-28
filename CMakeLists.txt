@@ -64,6 +64,7 @@ set_target_properties(lua PROPERTIES LINKER_LANGUAGE C)
 add_library(chess_plugins STATIC src/plugins/lua_plugin.cpp)
 target_link_libraries(chess_plugins PUBLIC chess_engine lua)
 chess_warnings(chess_plugins)
+if(NOT ANDROID)  # Konsolenprogramme und Tests nur auf dem PC
 # Konsolen-Version
 add_executable(chessengine_cli src/app/main.cpp)
 target_link_libraries(chessengine_cli PRIVATE chess_engine)
@@ -76,13 +77,22 @@ add_custom_command(TARGET chessengine_cli POST_BUILD
 add_executable(chessengine_uci src/app/uci_main.cpp)
 target_link_libraries(chessengine_uci PRIVATE chess_engine)
 chess_warnings(chessengine_uci)
+endif()
 
 # ---------------------------------------------------------------------------
 # Grafische Oberflaeche
 # ---------------------------------------------------------------------------
 if(CHESS_BUILD_GUI)
-    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
-    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    if(ANDROID)
+        # Android laedt SDL als eigene Bibliothek (libSDL2.so), die Java-Seite ruft sie auf
+        set(SDL_SHARED ON CACHE BOOL "" FORCE)
+        set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+        set(CHESS_SDL SDL2::SDL2)
+    else()
+        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+        set(CHESS_SDL SDL2::SDL2-static)
+    endif()
     set(SDL_TEST OFF CACHE BOOL "" FORCE)
     set(SDL_TESTS OFF CACHE BOOL "" FORCE)
     set(SDL2_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
@@ -99,9 +109,9 @@ if(CHESS_BUILD_GUI)
     )
     target_include_directories(imgui PUBLIC ${IMGUI_DIR})
     target_compile_definitions(imgui PUBLIC IMGUI_DEFINE_MATH_OPERATORS)
-    target_link_libraries(imgui PUBLIC SDL2::SDL2-static)
+    target_link_libraries(imgui PUBLIC ${CHESS_SDL})
 
-    add_executable(chessengine_gui WIN32
+    set(CHESS_GUI_SOURCES
         src/app/gui_main.cpp
         src/ui/theme.cpp
         src/ui/board_view.cpp
@@ -118,7 +128,18 @@ if(CHESS_BUILD_GUI)
         src/ui/image_cache.cpp
         src/ui/i18n.cpp
         src/ui/home_panel.cpp
+        src/ui/pages.cpp
+        src/ui/viz.cpp
+        src/ui/phone.cpp
     )
+    if(ANDROID)
+        # Android: das Programm ist libmain.so, gestartet von SDLActivity (android/app)
+        add_library(main SHARED ${CHESS_GUI_SOURCES})
+        target_link_libraries(main PRIVATE chess_plugins imgui ${CHESS_SDL} android log jnigraphics)
+        chess_warnings(main)
+        return()  # Rest (Kopieren, Tests, Paket) betrifft nur den PC
+    endif()
+    add_executable(chessengine_gui WIN32 ${CHESS_GUI_SOURCES})
     target_link_libraries(chessengine_gui PRIVATE chess_plugins imgui SDL2::SDL2main SDL2::SDL2-static windowscodecs ole32)
     chess_warnings(chessengine_gui)
     add_custom_command(TARGET chessengine_gui POST_BUILD
@@ -177,8 +198,8 @@ add_test(NAME chess_tests COMMAND chess_tests)
 if(CHESS_BUILD_GUI)
     install(TARGETS chessengine_gui chessengine_cli chessengine_uci RUNTIME DESTINATION .)
     install(DIRECTORY bots assets plugins DESTINATION .)
-    install(FILES README.md LICENSE THIRD_PARTY.md DESTINATION .)
-    install(FILES docs/PLUGINS.md DESTINATION docs)
+    install(FILES README.md README.en.md LICENSE THIRD_PARTY.md DESTINATION .)
+    install(FILES docs/PLUGINS.md docs/PLUGINS.en.md DESTINATION docs)
     install(FILES third_party/lua/LICENSE DESTINATION licenses RENAME Lua.txt)
     install(FILES third_party/imgui/LICENSE.txt DESTINATION licenses RENAME DearImGui.txt)
     install(FILES third_party/SDL2/LICENSE.txt DESTINATION licenses RENAME SDL2.txt)

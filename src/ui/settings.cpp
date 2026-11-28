@@ -25,6 +25,7 @@ std::vector<std::pair<const char*, bool AssistSettings::*>> fields() {
         {"undo", &AssistSettings::undo},
         {"botInfo", &AssistSettings::botInfo},
         {"annotations", &AssistSettings::annotations},
+        {"threats", &AssistSettings::threats},
         {"evalBar", &AssistSettings::evalBar},
         {"bestArrow", &AssistSettings::bestArrow},
         {"moveMarks", &AssistSettings::moveMarks},
@@ -43,6 +44,7 @@ std::vector<std::pair<const char*, bool AssistSettings::*>> fields() {
 AssistSettings AssistSettings::learning() {
     AssistSettings s;
     s.hangingPieces = true;
+    s.threats = true;
     return s;
 }
 

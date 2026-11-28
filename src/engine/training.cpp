@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 namespace chess {
@@ -125,6 +126,12 @@ std::string trainingToJson(const TrainingData& d) {
     mapJson("openingRuns", d.openingRuns);
     out += ",\n";
     mapJson("openingClean", d.openingClean);
+    out += ",\n";
+    mapJson("solvedOn", d.solvedOn);
+    out += ",\n";
+    mapJson("failedOn", d.failedOn);
+    out += ",\n";
+    mapJson("learnedOn", d.learnedOn);
     out += ",\n  \"harvested\": [";
     for (size_t i = 0; i < d.harvested.size(); ++i) out += std::string(i ? ", " : "") + "\"" + escaped(d.harvested[i]) + "\"";
     return out + "]\n}\n";
@@ -157,6 +164,9 @@ bool trainingFromJson(const std::string& text, TrainingData& d) {
     };
     readMap("openingRuns", d.openingRuns);
     readMap("openingClean", d.openingClean);
+    readMap("solvedOn", d.solvedOn);
+    readMap("failedOn", d.failedOn);
+    readMap("learnedOn", d.learnedOn);
     if (const json::Value* h = v->find("harvested"); h && h->isArray())
         for (const json::Value& e : h->asArray())
             if (e.isString()) d.harvested.push_back(e.asString());
@@ -234,4 +244,73 @@ std::array<int, kQualityCount> qualityCountsFromComments(const PgnRecord& rec, C
     return counts;
 }
 
+void recordPuzzleResult(TrainingData& data, bool correct, const std::string& day) {
+    ++(correct ? data.solvedOn : data.failedOn)[day];
+    int learned = 0;
+    for (const Puzzle& p : data.puzzles) learned += p.box >= 5;
+    data.learnedOn[day] = learned;
+}
+
+namespace {
+
+// "[%emt 0:00:05.2]" -> 5200
+int emtFromComment(const std::string& c) {
+    const size_t at = c.find("[%emt ");
+    if (at == std::string::npos) return -1;
+    const char* p = c.c_str() + at + 6;
+    char* end = nullptr;
+    const long h = std::strtol(p, &end, 10);
+    if (end == p || *end != ':') return -1;
+    p = end + 1;
+    const long m = std::strtol(p, &end, 10);
+    if (end == p || *end != ':') return -1;
+    p = end + 1;
+    const double sec = std::strtod(p, &end);
+    if (end == p) return -1;
+    return static_cast<int>(std::lround(((h * 60.0 + m) * 60.0 + sec) * 1000.0));
+}
+
+}  // namespace
+
+std::string emtComment(int ms) {
+    ms = std::max(0, ms);
+    const int tenths = (ms + 50) / 100;
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "[%%emt %d:%02d:%02d.%d]", tenths / 36000, (tenths / 600) % 60, (tenths / 10) % 60,
+                  tenths % 10);
+    return buf;
+}
+
+std::vector<PlyFact> plyFactsFromComments(const PgnRecord& rec) {
+    std::vector<PlyFact> out(rec.moves.size());
+    Color mover = Color::White;
+    if (const std::string fen = rec.tag("FEN"); fen.find(" b ") != std::string::npos) mover = Color::Black;
+    Score prev = Score::centipawns(20);
+    for (size_t i = 0; i < rec.moves.size(); ++i, mover = opposite(mover)) {
+        PlyFact& f = out[i];
+        f.mover = mover;
+        const std::string c = i < rec.comments.size() ? rec.comments[i] : std::string();
+        f.thinkMs = emtFromComment(c);
+        std::optional<Score> now = evalFromComment(c);
+        if (!now && c.find("Matt") != std::string::npos) now = mover == Color::White ? Score::mateIn(0, true) : Score::mateIn(0, false);
+        if (now) {
+            const double before = winChance(mover == Color::White ? prev : prev.negated());
+            const double after = winChance(mover == Color::White ? *now : now->negated());
+            f.accuracy = moveAccuracy(before, after);
+            prev = *now;
+        }
+        std::string text = c;
+        if (const size_t close = text.find("] "); text.rfind("[%eval", 0) == 0 && close != std::string::npos)
+            text = text.substr(close + 2);
+        size_t foundLen = 0;
+        for (int q = 0; q < kQualityCount; ++q) {
+            const std::string name = qualityName(static_cast<MoveQuality>(q));
+            if (text.rfind(name, 0) == 0 && name.size() > foundLen) {
+                f.quality = q;
+                foundLen = name.size();
+            }
+        }
+    }
+    return out;
+}
 }  // namespace chess

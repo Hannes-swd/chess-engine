@@ -15,8 +15,81 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
+
+#ifdef __ANDROID__
+#include <jni.h>
+
+namespace {
+
+namespace fs = std::filesystem;
+
+// Ganze Datei aus dem APK (assets/) lesen; leer, wenn es sie nicht gibt
+std::string readAsset(const std::string& name) {
+    std::string out;
+    if (SDL_RWops* rw = SDL_RWFromFile(name.c_str(), "rb")) {
+        const Sint64 size = SDL_RWsize(rw);
+        if (size > 0) {
+            out.resize(static_cast<size_t>(size));
+            SDL_RWread(rw, out.data(), 1, out.size());
+        }
+        SDL_RWclose(rw);
+    }
+    return out;
+}
+
+// Bots, Plugins und Schriften aus dem APK in einen echten Ordner kopieren (das Programm arbeitet mit Dateien).
+// asset_index.txt (beim Bauen erzeugt) listet alle Dateien; nur bei einer neuen App-Version wird neu kopiert.
+void extractAssets(const fs::path& to) {
+    const std::string index = readAsset("asset_index.txt");
+    if (index.empty()) return;
+    std::ifstream old(to / "asset_index.txt", std::ios::binary);
+    std::stringstream oldText;
+    oldText << old.rdbuf();
+    if (oldText.str() == index) return;
+    std::error_code ec;
+    for (const char* dir : {"bots", "plugins", "assets"}) fs::remove_all(to / dir, ec);
+    std::istringstream lines(index);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;  // "#..." = Pruefsumme der Version
+        const fs::path target = to / line;
+        fs::create_directories(target.parent_path(), ec);
+        std::ofstream out(target, std::ios::binary);
+        const std::string data = readAsset(line);
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+    }
+    std::ofstream(to / "asset_index.txt", std::ios::binary) << index;
+}
+
+// Ordner, in dem Android die mitgelieferten nativen Bibliotheken ablegt (dort darf Stockfish laufen)
+fs::path nativeLibraryDir() {
+    auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !activity) return {};
+    jclass actClass = env->GetObjectClass(activity);
+    jmethodID getInfo = env->GetMethodID(actClass, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
+    jobject info = env->CallObjectMethod(activity, getInfo);
+    jclass infoClass = env->GetObjectClass(info);
+    jfieldID dirField = env->GetFieldID(infoClass, "nativeLibraryDir", "Ljava/lang/String;");
+    auto jdir = static_cast<jstring>(env->GetObjectField(info, dirField));
+    const char* chars = env->GetStringUTFChars(jdir, nullptr);
+    fs::path dir = chars ? chars : "";
+    env->ReleaseStringUTFChars(jdir, chars);
+    env->DeleteLocalRef(jdir);
+    env->DeleteLocalRef(infoClass);
+    env->DeleteLocalRef(info);
+    env->DeleteLocalRef(actClass);
+    env->DeleteLocalRef(activity);
+    return dir;
+}
+
+}  // namespace
+#endif
 
 int main(int argc, char** argv) {
     // Entwickler-Optionen: --screenshot <datei.bmp> [--moves "e4 e5 ..."] [--analyse] [--light]
@@ -26,6 +99,8 @@ int main(int argc, char** argv) {
     int tab = -1, view = -1, botProfile = -1;
     std::string marks, select, openFile, pluginList;
     int drill = -2, boardTheme = -1, pieceSet = -1, lang = -1;
+    float scroll = 0;  // Screenshots: ganze Seiten so weit nach unten scrollen
+    bool phone = false;  // Hochformat wie auf dem Handy (--phone am PC zum Testen)
     bool hint = false, editor = false, compact = false;
     int timePreset = -1, assists = -1, previewSteps = -1;
     for (int i = 1; i < argc; ++i) {
@@ -52,7 +127,26 @@ int main(int argc, char** argv) {
         else if (a == "--board" && i + 1 < argc) boardTheme = std::atoi(argv[++i]);
         else if (a == "--pieces" && i + 1 < argc) pieceSet = std::atoi(argv[++i]);
         else if (a == "--lang" && i + 1 < argc) lang = std::string(argv[++i]) == "en" ? 1 : 0;
+        else if (a == "--scroll" && i + 1 < argc) scroll = static_cast<float>(std::atof(argv[++i]));
+        else if (a == "--phone") phone = true;
     }
+#ifdef __ANDROID__
+    phone = true;
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    {
+        // Programmdateien intern, Partien/Profil im App-Ordner auf dem Speicher (per USB erreichbar)
+        const std::filesystem::path internal = SDL_AndroidGetInternalStoragePath();
+        chess::env::setAppDir(internal / "app");
+        extractAssets(internal / "app");
+        std::filesystem::path user = internal;
+        if (const char* ext = SDL_AndroidGetExternalStoragePath();
+            ext && (SDL_AndroidGetExternalStorageState() & SDL_ANDROID_EXTERNAL_STORAGE_WRITE))
+            user = ext;
+        chess::env::setUserDir(user / "ChessEngine");
+        chess::env::setEngineDir(nativeLibraryDir());
+    }
+#endif
 
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
     SDL_SetHint(SDL_HINT_IME_SHOW_UI, "1");
@@ -61,15 +155,28 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+#ifdef __ANDROID__
+    // Android: 160 dpi = Faktor 1 (dp). Ein typisches Handy hat 400-480 dpi -> Faktor 2,5-3
+    float ddpi = 160.0f;
+    if (SDL_GetDisplayDPI(0, &ddpi, nullptr, nullptr) != 0 || ddpi <= 0) ddpi = 160.0f;
+    const float scale = std::max(1.0f, ddpi / 160.0f);
+    SDL_Window* window = SDL_CreateWindow("ChessEngine", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 0, 0,
+                                          SDL_WINDOW_FULLSCREEN | SDL_WINDOW_ALLOW_HIGHDPI);
+#else
     const float scale = std::max(1.0f, ImGui_ImplSDL2_GetContentScaleForDisplay(0));
+    // --phone: schmales Hochformat-Fenster (wie ein Handy mit 412 x 900 dp), sonst Desktop
+    const int winW = phone ? 412 : 1440, winH = phone ? 900 : 880;
     SDL_Window* window = SDL_CreateWindow("ChessEngine", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                          static_cast<int>(1440 * scale), static_cast<int>(880 * scale),
+                                          static_cast<int>(winW * scale), static_cast<int>(winH * scale),
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+#endif
     if (!window) {
         std::fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_SetWindowMinimumSize(window, static_cast<int>(1000 * scale), static_cast<int>(620 * scale));
+#ifndef __ANDROID__
+    if (!phone) SDL_SetWindowMinimumSize(window, static_cast<int>(1000 * scale), static_cast<int>(620 * scale));
+#endif
     SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_PRESENTVSYNC | SDL_RENDERER_ACCELERATED);
     if (!renderer) {
         std::fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError());
@@ -83,7 +190,7 @@ int main(int argc, char** argv) {
 
     chess::ui::Theme theme;
     theme.scale = scale;
-    theme.dark = !light;
+    theme.dark = dark && !light;  // Hausstil hell; gespeicherte Einstellung gilt danach
     {
         // Icons neben der exe (assets/ wird beim Bauen kopiert), sonst im Projektordner
         const auto dir = chess::env::executableDir();
@@ -112,6 +219,7 @@ int main(int argc, char** argv) {
         if (boardTheme >= 0) app.requestBoardTheme(boardTheme);
         if (pieceSet >= 0) app.requestPieceSet(pieceSet);
         if (lang >= 0) app.requestLanguage(lang);
+        if (scroll > 0) app.requestScroll(scroll);
         if (!pluginList.empty()) {
             std::vector<std::string> ids;
             size_t start = 0;
@@ -135,6 +243,12 @@ int main(int argc, char** argv) {
             while (SDL_PollEvent(&e)) {
                 ImGui_ImplSDL2_ProcessEvent(&e);
                 if (e.type == SDL_QUIT) running = false;
+                if (e.type == SDL_APP_WILLENTERBACKGROUND) app.suspend();  // Android kann die App danach beenden
+#ifdef __ANDROID__
+                // Finger hoch = keine "Maus" mehr ueber dem Bild: sonst bleiben Hover-Farben und Tooltips stehen
+                if (e.type == SDL_MOUSEBUTTONUP) io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+#endif
+                if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_AC_BACK && !app.handleBack()) running = false;
                 if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE &&
                     e.window.windowID == SDL_GetWindowID(window))
                     running = false;
@@ -143,6 +257,10 @@ int main(int argc, char** argv) {
                 SDL_Delay(50);
                 continue;
             }
+
+            // Bildschirmtastatur nur zeigen, solange ein Textfeld aktiv ist
+            if (io.WantTextInput && !SDL_IsTextInputActive()) SDL_StartTextInput();
+            if (!io.WantTextInput && SDL_IsTextInputActive()) SDL_StopTextInput();
 
             ImGui_ImplSDLRenderer2_NewFrame();
             ImGui_ImplSDL2_NewFrame();

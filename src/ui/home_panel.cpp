@@ -36,7 +36,7 @@ ImVec4 alpha(ImVec4 c, float a) {
 std::string dayString(int daysBack) {
     const std::time_t t = std::time(nullptr) - static_cast<std::time_t>(daysBack) * 24 * 3600;
     std::tm tm{};
-    localtime_s(&tm, &t);
+    tm = env::localTime(t);
     char buf[16];
     std::strftime(buf, sizeof(buf), "%Y-%m-%d", &tm);
     return buf;
@@ -53,49 +53,47 @@ void GuiApp::drawHome() {
     ImFont* hf = theme_.heading ? theme_.heading : ImGui::GetFont();
     ImFont* sf = theme_.strong ? theme_.strong : ImGui::GetFont();
 
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const float W = std::min(avail - 40 * s, 1180 * s);
-    const float x0 = ImGui::GetCursorScreenPos().x + (avail - W) * 0.5f;
-    const float gap = 14 * s;
-    const float pad = 16 * s;
-    const float sideW = std::clamp(W * 0.25f, 240 * s, 300 * s);  // rechte Spalte (Aufgabe des Tages)
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-
-    auto panel = [&](ImVec2 a, ImVec2 b) { dl->AddRectFilled(a, b, Theme::u32(c.surface), 12 * s); };
-    auto title = [&](ImVec2 at, const char* text) { dl->AddText(sf, 17 * s, at, Theme::u32(c.text), text); };
-
-    float y = ImGui::GetCursorScreenPos().y + 22 * s;
-
-    // --- Kopf: du, deine Elo, Serie ---------------------------------------------------------
+    // Serie: an wie vielen Tagen in Folge (bis heute oder gestern) gespielt wurde
+    int streak = 0;
     {
-        const float r = 20 * s;
-        const ImVec2 av(x0 + r, y + r);
-        dl->AddCircleFilled(av, r, Theme::u32(c.surfaceRaised));
-        Theme::glyphCentered(dl, theme_.body, 24 * s, av, Theme::u32(c.textMuted), icon::person);
-        dl->AddText(hf, 26 * s, ImVec2(x0 + 2 * r + 14 * s, y + 4 * s), Theme::u32(c.text), tr("Willkommen zurück"));
-        const std::string elo = "Elo " + std::to_string(player_.rating);
-        const float tw = hf->CalcTextSizeA(26 * s, FLT_MAX, 0.0f, tr("Willkommen zurück")).x;
-        dl->AddText(hf, 20 * s, ImVec2(x0 + 2 * r + 26 * s + tw, y + 9 * s), Theme::u32(c.accent), elo.c_str());
-
-        // Serie: an wie vielen Tagen in Folge (bis heute oder gestern) gespielt wurde
         std::set<std::string> days;
         for (const SavedGame& g : savedGames_) {
             const std::string stem = g.path.stem().string();
             if (stem.size() >= 10) days.insert(stem.substr(0, 10));
         }
-        int streak = 0;
-        int start = days.count(dayString(0)) ? 0 : 1;
+        const int start = days.count(dayString(0)) ? 0 : 1;
         while (days.count(dayString(start + streak))) ++streak;
-        const std::string st = std::to_string(streak) + (streak == 1 ? tr(" Tag in Folge") : tr(" Tage in Folge"));
-        const ImVec2 ss = hf->CalcTextSizeA(22 * s, FLT_MAX, 0.0f, st.c_str());
-        const float sx = x0 + W - ss.x;
-        Theme::glyphCentered(dl, theme_.body, 26 * s, ImVec2(sx - 18 * s, y + r), Theme::u32(streak ? c.accent : c.textMuted),
-                             icon::fire);
-        dl->AddText(hf, 22 * s, ImVec2(sx, y + r - ss.y * 0.5f), Theme::u32(c.text), st.c_str());
-        if (ImGui::IsMouseHoveringRect(ImVec2(sx - 32 * s, y), ImVec2(x0 + W, y + 2 * r)))
-            ImGui::SetTooltip("%s", tr("Tage hintereinander mit mindestens einer gespeicherten Partie"));
-        y += 2 * r + 22 * s;
     }
+    const std::string sub = "Elo " + std::to_string(player_.rating) + "   " +
+                            (player_.games ? std::to_string(player_.wins) + tr(" Siege, ") + std::to_string(player_.draws) +
+                                                 tr(" Remis, ") + std::to_string(player_.losses) + tr(" Niederlagen gegen Bots")
+                                           : std::string(tr("Noch keine gewertete Partie – such dir unten einen Gegner aus.")));
+    PageFrame pf = pageHeader(tr("Willkommen zurück"), sub, 1180.0f);
+    const float W = pf.W;
+    const float x0 = pf.x0;
+    const float gap = 14 * s;
+    const float pad = 16 * s;
+    const float sideW = std::clamp(W * 0.25f, 240 * s, 300 * s);  // rechte Spalte (Aufgabe des Tages)
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    auto panel = [&](ImVec2 a, ImVec2 b) { theme_.box(dl, a, b); };
+    auto title = [&](ImVec2 at, const char* text) { dl->AddText(sf, 17 * s, at, Theme::u32(c.text), text); };
+
+    // Serie rechts im Kopfband: grosse Zahl mit Flamme
+    {
+        const float bandTop = pf.y - 26 * s - 124 * s;
+        const std::string n = std::to_string(streak);
+        const char* label = streak == 1 ? tr("Tag in Folge") : tr("Tage in Folge");
+        const ImVec2 ns = hf->CalcTextSizeA(48 * s, FLT_MAX, 0.0f, n.c_str());
+        const ImVec2 ls = ImGui::GetFont()->CalcTextSizeA(15 * s, FLT_MAX, 0.0f, label);
+        const float bx = x0 + W - std::max(ns.x + 40 * s, ls.x);
+        Theme::glyphCentered(dl, theme_.body, 36 * s, ImVec2(bx + 14 * s, bandTop + 50 * s), Theme::u32(c.highlightText), icon::fire);
+        dl->AddText(hf, 48 * s, ImVec2(bx + 36 * s, bandTop + 22 * s), Theme::u32(c.highlightText), n.c_str());
+        dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(x0 + W - ls.x, bandTop + 82 * s), Theme::u32(c.highlightText, 0.78f), label);
+        if (ImGui::IsMouseHoveringRect(ImVec2(bx, bandTop), ImVec2(x0 + W, bandTop + 124 * s)))
+            ImGui::SetTooltip("%s", tr("Tage hintereinander mit mindestens einer gespeicherten Partie"));
+    }
+    float y = pf.y;
 
     // --- Reihe 1: Spielen + drei Karten -------------------------------------------------------
     const float playW = 250 * s;
@@ -160,12 +158,11 @@ void GuiApp::drawHome() {
             const bool clicked = ImGui::InvisibleButton("##e", ImVec2(playW, eh));
             const bool hovered = ImGui::IsItemHovered();
             ImGui::PopID();
-            dl->AddRectFilled(ImVec2(px, py), ImVec2(px + playW, py + eh),
-                              Theme::u32(hovered ? c.surfaceRaised : alpha(c.surfaceRaised, 0.55f)), 8 * s);
+            theme_.box(dl, ImVec2(px, py), ImVec2(px + playW, py + eh), hovered ? c.surfaceRaised : c.surface, 1.0f);
             const std::string label = tr(e.label);
             const ImVec2 ls = sf->CalcTextSizeA(17 * s, FLT_MAX, 0.0f, label.c_str());
             const float lx = px + (playW - ls.x) * 0.5f + 14 * s;
-            Theme::glyphCentered(dl, theme_.body, 22 * s, ImVec2(lx - 18 * s, py + eh * 0.5f), Theme::u32(c.accent), *e.glyph);
+            Theme::glyphCentered(dl, theme_.body, 22 * s, ImVec2(lx - 18 * s, py + eh * 0.5f), Theme::u32(c.text), *e.glyph);
             dl->AddText(sf, 17 * s, ImVec2(lx, py + (eh - ls.y) * 0.5f), Theme::u32(c.text), label.c_str());
             if (clicked) {
                 switch (e.what) {
@@ -193,7 +190,7 @@ void GuiApp::drawHome() {
         if (pos) {
             drawMiniBoard(dl, *pos, b0, board);
         } else {
-            dl->AddRectFilled(b0, ImVec2(b0.x + board, b0.y + board), Theme::u32(c.surfaceRaised), 8 * s);
+            dl->AddRectFilled(b0, ImVec2(b0.x + board, b0.y + board), Theme::u32(c.surfaceRaised), 0.0f);
             Theme::glyphCentered(dl, theme_.body, board * 0.3f, ImVec2(b0.x + board * 0.5f, b0.y + board * 0.5f),
                                  Theme::u32(c.textMuted, 0.5f), glyph);
         }
@@ -305,8 +302,8 @@ void GuiApp::drawHome() {
             const std::string name = p.displayName(english()) + "   " + std::to_string(estimatedBotElo(p, stockfish_ != nullptr));
             dl->AddText(sf, 16 * s, ImVec2(tx, y + pad + 28 * s), Theme::u32(c.text), name.c_str());
             const int win = eloDelta(player_.rating, estimatedBotElo(p, stockfish_ != nullptr), 1.0, player_.games);
-            const std::string sub = std::string(tr("Ähnlich stark wie du – ein Sieg bringt etwa +")) + std::to_string(win);
-            dl->AddText(ImGui::GetFont(), 14.5f * s, ImVec2(tx, y + pad + 50 * s), Theme::u32(c.textMuted), sub.c_str());
+            const std::string hint = std::string(tr("Ähnlich stark wie du – ein Sieg bringt etwa +")) + std::to_string(win);
+            dl->AddText(ImGui::GetFont(), 14.5f * s, ImVec2(tx, y + pad + 50 * s), Theme::u32(c.textMuted), hint.c_str());
             ImGui::SetCursorScreenPos(ImVec2(x0 + leftW - pad - 150 * s, y + pad + 26 * s));
             ImGui::PushFont(theme_.strong, 0.0f);
             if (primaryButton(tr("Herausfordern"), ImVec2(150 * s, 40 * s))) {
@@ -352,14 +349,14 @@ void GuiApp::drawHome() {
             ImGui::PopID();
             if (hovered) {
                 dl->AddRectFilled(ImVec2(x0 + pad - 6 * s, ry), ImVec2(x0 + leftW - pad + 6 * s, ry + rowH2),
-                                  Theme::u32(c.surfaceRaised), 6 * s);
+                                  Theme::u32(c.surfaceRaised), 0.0f);
                 ImGui::SetTooltip("%s", tr("Öffnen und analysieren"));
             }
             const float my = ry + rowH2 * 0.5f;
             // Spieler: Farbscheibe + Name, du hervorgehoben
             auto who = [&](const std::string& name, bool white, float yy) {
                 dl->AddCircleFilled(ImVec2(colPlayers + 5 * s, yy), 4.5f * s, Theme::u32(white ? c.whiteFill : c.blackFill));
-                dl->AddCircle(ImVec2(colPlayers + 5 * s, yy), 4.5f * s, Theme::u32(c.textMuted, 0.6f));
+                dl->AddCircle(ImVec2(colPlayers + 5 * s, yy), 4.5f * s, Theme::u32(c.ink), 0, 1.2f * s);
                 dl->AddText(name == "Du" ? sf : f, 14.5f * s, ImVec2(colPlayers + 16 * s, yy - 9 * s),
                             Theme::u32(name == "Du" ? c.text : c.textMuted), displayPlayer(name).c_str());
             };
@@ -389,7 +386,7 @@ void GuiApp::drawHome() {
         title(ImVec2(sx + pad, rowTop + pad), tr("Aufgabe des Tages"));
         const float by = rowTop + pad + 30 * s;
         if (training_.puzzles.empty()) {
-            dl->AddRectFilled(ImVec2(sx + pad, by), ImVec2(sx + pad + sb, by + sb), Theme::u32(c.surfaceRaised), 8 * s);
+            dl->AddRectFilled(ImVec2(sx + pad, by), ImVec2(sx + pad + sb, by + sb), Theme::u32(c.surfaceRaised), 0.0f);
             dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(sx + pad, by + sb + 12 * s), Theme::u32(c.textMuted),
                         tr("Spiel und analysiere eine Partie –"), nullptr);
             dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(sx + pad, by + sb + 32 * s), Theme::u32(c.textMuted),

@@ -35,27 +35,31 @@ const char* firstExisting(std::initializer_list<const char*> paths) {
 // Farben (docs/DESIGN.md)
 // ---------------------------------------------------------------------------
 
+// Dunkel = "Tinte": dieselben Rollen wie hell, nur umgedreht (helle Konturen auf dunklem Papier)
 Palette Theme::makeDark() {
     Palette p{};
-    p.bg = hex(0x15171A);             // Graphit
-    p.surface = hex(0x1D2024);        // Schiefer
-    p.surfaceRaised = hex(0x272B30);
-    p.border = hex(0x31363C);
-    p.text = hex(0xECE5D6);           // Knochen
-    p.textMuted = hex(0xA9AEB5);      // deutlich heller als vorher: lesbar
-    p.accent = hex(0xC9A25E);         // Messing
-    p.accentText = hex(0x1A1610);
+    p.bg = hex(0x191714);
+    p.surface = hex(0x221F1B);
+    p.surfaceRaised = hex(0x2F2A24);
+    p.border = hex(0xEADBC2, 0.22f);  // Haarlinien
+    p.ink = hex(0xEADBC2, 0.85f);     // Konturen
+    p.text = hex(0xF5E7D0);
+    p.textMuted = hex(0xB6A58E);
+    p.accent = hex(0xFF7A30);         // Orange
+    p.accentText = hex(0x191714);
+    p.highlight = hex(0xE9C53F);      // Gelb
+    p.highlightText = hex(0x191714);
 
     p.boardLight = hex(0xDCD3C2);
     p.boardDark = hex(0x7A8A82);      // Salbei
     p.coordOnLight = hex(0x6B7A73);
     p.coordOnDark = hex(0xE6DECF);
 
-    p.lastMove = hex(0xC9A25E, 0.38f);
-    p.selected = hex(0xC9A25E, 0.62f);
-    p.hint = hex(0x1D2024, 0.30f);
+    p.lastMove = hex(0xF2CF3A, 0.50f);
+    p.selected = hex(0xFF7A30, 0.55f);
+    p.hint = hex(0x191714, 0.32f);
     p.check = hex(0xD0605A, 0.70f);
-    p.arrow = hex(0xC9A25E, 0.85f);
+    p.arrow = hex(0xFF7A30, 0.85f);
 
     p.whiteFill = hex(0xF6F2EA);
     p.whiteOutline = hex(0x1C1E22);
@@ -76,17 +80,21 @@ Palette Theme::makeDark() {
 }
 
 Palette Theme::makeLight() {
+    // Hell = "Papier": Creme, schwarze Konturen, Orange fuer Handlungen, Gelb fuer Kopfbaender
     Palette p = makeDark();
-    p.bg = hex(0xEEE9DF);
-    p.surface = hex(0xF8F5EF);
-    p.surfaceRaised = hex(0xE6E0D4);
-    p.border = hex(0xD5CDBF);
-    p.text = hex(0x1F2226);
-    p.textMuted = hex(0x545A62);
-    p.accent = hex(0x94702F);
-    p.accentText = hex(0xFBF8F2);
-    p.hint = hex(0x1F2226, 0.24f);
-    p.arrow = hex(0x94702F, 0.82f);
+    p.bg = hex(0xF7E5C9);
+    p.surface = hex(0xFDF0DC);
+    p.surfaceRaised = hex(0xF2DAB8);
+    p.border = hex(0x1D1B18, 0.20f);
+    p.ink = hex(0x1D1B18);
+    p.text = hex(0x1D1B18);
+    p.textMuted = hex(0x6A5A49);
+    p.accent = hex(0xFF7A30);
+    p.accentText = hex(0x1D1B18);
+    p.highlight = hex(0xF9D94B);
+    p.highlightText = hex(0x1D1B18);
+    p.hint = hex(0x1D1B18, 0.26f);
+    p.arrow = hex(0xFF6A1A, 0.85f);
     p.qBrilliant = hex(0x1C9488);
     p.qGreat = hex(0x3D72BF);
     p.qBest = hex(0x5E8C3E);
@@ -106,10 +114,19 @@ Palette Theme::makeLight() {
 
 void Theme::loadFonts(const std::string& iconFont) {
     ImGuiIO& io = ImGui::GetIO();
-    const char* ui = firstExisting({"C:/Windows/Fonts/segoeui.ttf"});
-    const char* semibold = firstExisting({"C:/Windows/Fonts/seguisb.ttf", "C:/Windows/Fonts/segoeuib.ttf"});
-    const char* din = firstExisting({"C:/Windows/Fonts/bahnschrift.ttf"});
-    const char* symbols = firstExisting({"C:/Windows/Fonts/seguisym.ttf"});
+    // Hausschrift: Monospace (Consolas, auf jedem Windows vorhanden), fett fuer Titel und Zahlen.
+    // Fallback: Segoe UI. Das Logo setzt eine Serifenschrift (Georgia).
+    // Android: Systemschriften (Droid Sans Mono, Noto Serif, Noto Symbols fuer die Figurenzeichen)
+    const char* ui = firstExisting({"C:/Windows/Fonts/consola.ttf", "C:/Windows/Fonts/segoeui.ttf",
+                                    "/system/fonts/DroidSansMono.ttf", "/system/fonts/CutiveMono.ttf"});
+    const char* boldMono = firstExisting({"C:/Windows/Fonts/consolab.ttf", "C:/Windows/Fonts/seguisb.ttf"});
+    const bool fakeBold = !boldMono;  // keine fette Monospace: dieselbe Schrift kraeftiger rastern
+    const char* semibold = boldMono ? boldMono : ui;
+    const char* din = semibold;
+    const char* serif = firstExisting({"C:/Windows/Fonts/georgiab.ttf", "C:/Windows/Fonts/georgia.ttf",
+                                       "/system/fonts/NotoSerif-Bold.ttf", "/system/fonts/NotoSerif-Regular.ttf"});
+    const char* symbols = firstExisting({"C:/Windows/Fonts/seguisym.ttf", "/system/fonts/NotoSansSymbols-Regular-Subsetted.ttf",
+                                         "/system/fonts/NotoSansSymbols2-Regular.ttf"});
     std::error_code ec;
     hasIcons = !iconFont.empty() && std::filesystem::exists(iconFont, ec);
 
@@ -144,19 +161,20 @@ void Theme::loadFonts(const std::string& iconFont) {
         io.Fonts->AddFontFromFileTTF(symbols, size, &merge);
     };
 
-    body = ui ? add(ui, 18.0f, 1.25f) : io.Fonts->AddFontDefault();
-    mergeIcons(18.0f);
-    if (ui) mergeSymbols(18.0f);
-    strong = semibold ? add(semibold, 18.0f, 1.15f) : body;
+    body = ui ? add(ui, 17.0f, 1.2f) : io.Fonts->AddFontDefault();
+    mergeIcons(17.0f);
+    if (ui) mergeSymbols(17.0f);
+    strong = semibold ? add(semibold, 17.0f, fakeBold ? 1.6f : 1.1f) : body;
     if (semibold) {
-        mergeIcons(18.0f);
-        mergeSymbols(18.0f);
+        mergeIcons(17.0f);
+        mergeSymbols(17.0f);
     }
-    heading = din ? add(din, 22.0f, 1.1f) : strong;
+    heading = din ? add(din, 22.0f, fakeBold ? 1.6f : 1.05f) : strong;
     if (din) {
         mergeIcons(22.0f);
         mergeSymbols(22.0f);
     }
+    display = serif ? add(serif, 24.0f, 1.0f) : heading;
     pieces = symbols ? io.Fonts->AddFontFromFileTTF(symbols, 64.0f) : nullptr;
     io.FontDefault = body;
 }
@@ -177,18 +195,18 @@ void Theme::apply() {
     s.CellPadding = ImVec2(8, 6);
     s.ScrollbarSize = 10;
     s.GrabMinSize = 12;
-    // Rundungen nach Hierarchie: grosse Flaechen weicher, Bedienelemente knapper
+    // Hausstil: eckig, flach, harte Konturen
     s.WindowRounding = 0;
-    s.ChildRounding = 10;
-    s.FrameRounding = 6;
-    s.PopupRounding = 8;
-    s.ScrollbarRounding = 6;
-    s.GrabRounding = 4;
-    s.TabRounding = 6;
+    s.ChildRounding = 0;
+    s.FrameRounding = 0;
+    s.PopupRounding = 0;
+    s.ScrollbarRounding = 0;
+    s.GrabRounding = 0;
+    s.TabRounding = 0;
     s.WindowBorderSize = 0;
-    s.ChildBorderSize = 1;
-    s.FrameBorderSize = 0;
-    s.PopupBorderSize = 1;
+    s.ChildBorderSize = 1.5f;
+    s.FrameBorderSize = 1.0f;
+    s.PopupBorderSize = 1.5f;
     s.TabBorderSize = 0;
     s.SeparatorTextBorderSize = 1;
     s.SeparatorTextPadding = ImVec2(0, 4);
@@ -199,20 +217,20 @@ void Theme::apply() {
     col[ImGuiCol_WindowBg] = c.bg;
     col[ImGuiCol_ChildBg] = withAlpha(c.surface, 0.0f);
     col[ImGuiCol_PopupBg] = c.surface;
-    col[ImGuiCol_Border] = c.border;
+    col[ImGuiCol_Border] = c.ink;
     col[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
-    col[ImGuiCol_FrameBg] = c.surfaceRaised;
-    col[ImGuiCol_FrameBgHovered] = withAlpha(c.accent, 0.18f);
-    col[ImGuiCol_FrameBgActive] = withAlpha(c.accent, 0.28f);
+    col[ImGuiCol_FrameBg] = c.surface;
+    col[ImGuiCol_FrameBgHovered] = c.surfaceRaised;
+    col[ImGuiCol_FrameBgActive] = c.surfaceRaised;
     col[ImGuiCol_TitleBg] = c.surface;
     col[ImGuiCol_TitleBgActive] = c.surface;
     col[ImGuiCol_MenuBarBg] = c.surface;
     col[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
-    col[ImGuiCol_ScrollbarGrab] = c.border;
-    col[ImGuiCol_ScrollbarGrabHovered] = c.textMuted;
+    col[ImGuiCol_ScrollbarGrab] = withAlpha(c.ink, 0.35f);
+    col[ImGuiCol_ScrollbarGrabHovered] = withAlpha(c.ink, 0.6f);
     col[ImGuiCol_ScrollbarGrabActive] = c.accent;
-    col[ImGuiCol_CheckMark] = c.accent;
-    col[ImGuiCol_CheckboxSelectedBg] = c.surfaceRaised;
+    col[ImGuiCol_CheckMark] = c.ink;
+    col[ImGuiCol_CheckboxSelectedBg] = c.accent;
     col[ImGuiCol_InputTextCursor] = c.accent;
     col[ImGuiCol_TabDimmedSelectedOverline] = c.accent;
     col[ImGuiCol_ResizeGrip] = ImVec4(0, 0, 0, 0);
@@ -222,12 +240,12 @@ void Theme::apply() {
     col[ImGuiCol_DragDropTarget] = c.accent;
     col[ImGuiCol_SliderGrab] = c.accent;
     col[ImGuiCol_SliderGrabActive] = c.accent;
-    col[ImGuiCol_Button] = c.surfaceRaised;
-    col[ImGuiCol_ButtonHovered] = withAlpha(c.accent, 0.22f);
-    col[ImGuiCol_ButtonActive] = withAlpha(c.accent, 0.35f);
-    col[ImGuiCol_Header] = withAlpha(c.accent, 0.20f);
-    col[ImGuiCol_HeaderHovered] = withAlpha(c.accent, 0.14f);
-    col[ImGuiCol_HeaderActive] = withAlpha(c.accent, 0.28f);
+    col[ImGuiCol_Button] = c.surface;
+    col[ImGuiCol_ButtonHovered] = c.surfaceRaised;
+    col[ImGuiCol_ButtonActive] = c.highlight;
+    col[ImGuiCol_Header] = withAlpha(c.highlight, 0.75f);
+    col[ImGuiCol_HeaderHovered] = c.surfaceRaised;
+    col[ImGuiCol_HeaderActive] = c.highlight;
     col[ImGuiCol_Separator] = c.border;
     col[ImGuiCol_SeparatorHovered] = c.accent;
     col[ImGuiCol_SeparatorActive] = c.accent;
@@ -239,11 +257,11 @@ void Theme::apply() {
     col[ImGuiCol_TabDimmedSelected] = c.surfaceRaised;
     col[ImGuiCol_TableHeaderBg] = c.surface;
     col[ImGuiCol_TableBorderLight] = c.border;
-    col[ImGuiCol_TableBorderStrong] = c.border;
+    col[ImGuiCol_TableBorderStrong] = c.ink;
     col[ImGuiCol_TableRowBg] = ImVec4(0, 0, 0, 0);
     col[ImGuiCol_TableRowBgAlt] = withAlpha(c.surfaceRaised, 0.45f);
     col[ImGuiCol_PlotHistogram] = c.accent;
-    col[ImGuiCol_TextSelectedBg] = withAlpha(c.accent, 0.35f);
+    col[ImGuiCol_TextSelectedBg] = withAlpha(c.highlight, 0.6f);
     col[ImGuiCol_NavCursor] = c.accent;
     col[ImGuiCol_ModalWindowDimBg] = withAlpha(c.bg, 0.6f);
 
@@ -346,8 +364,14 @@ const std::vector<Theme::BoardTheme>& Theme::boardThemes() {
         {"Marmor", hex(0xE4E1DA), hex(0x99948B)},
         {"Moos", hex(0xDFE3CB), hex(0x80906A)},
         {"Ton", hex(0xEEDDD0), hex(0xB4826F)},
+        {"Papier", hex(0xFCEFD9), hex(0xD9925B)},
     };
     return list;
+}
+
+void Theme::box(ImDrawList* dl, ImVec2 a, ImVec2 b, const ImVec4& fill, float line) const {
+    dl->AddRectFilled(a, b, u32(fill));
+    if (line > 0) dl->AddRect(a, b, u32(p().ink), 0.0f, 0, line * scale);
 }
 
 void Theme::setBoard(int index) {

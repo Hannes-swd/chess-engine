@@ -28,7 +28,34 @@ std::string lower(std::string s) {
     return s;
 }
 
+fs::path& appDirOverride() {
+    static fs::path p;
+    return p;
+}
+fs::path& userDirOverride() {
+    static fs::path p;
+    return p;
+}
+fs::path& engineDirOverride() {
+    static fs::path p;
+    return p;
+}
+
 }  // namespace
+
+void setAppDir(const fs::path& dir) { appDirOverride() = dir; }
+void setUserDir(const fs::path& dir) { userDirOverride() = dir; }
+void setEngineDir(const fs::path& dir) { engineDirOverride() = dir; }
+
+std::tm localTime(std::time_t t) {
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    return tm;
+}
 
 std::optional<std::string> variable(const char* name) {
 #ifdef _MSC_VER
@@ -45,6 +72,7 @@ std::optional<std::string> variable(const char* name) {
 }
 
 fs::path executableDir() {
+    if (!appDirOverride().empty()) return appDirOverride();
 #ifdef _WIN32
     wchar_t buf[MAX_PATH];
     const DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
@@ -56,15 +84,20 @@ fs::path executableDir() {
 std::optional<fs::path> findStockfish(const fs::path& exeDir) {
     if (auto e = variable("CHESSENGINE_STOCKFISH"); e && fs::exists(*e)) return fs::path(*e);
 
-    const std::vector<fs::path> dirs = {exeDir, exeDir / "engines", exeDir / ".." / ".." / "engines"};
+    std::vector<fs::path> dirs = {exeDir, exeDir / "engines", exeDir / ".." / ".." / "engines"};
+    if (!engineDirOverride().empty()) dirs.insert(dirs.begin(), engineDirOverride());
     for (const fs::path& dir : dirs) {
         std::error_code ec;
         if (!fs::is_directory(dir, ec)) continue;
         for (const auto& entry : fs::directory_iterator(dir, ec)) {
             const std::string name = lower(entry.path().filename().string());
-            if (entry.is_regular_file() && name.find("stockfish") != std::string::npos &&
-                entry.path().extension() == ".exe")
-                return fs::canonical(entry.path(), ec);
+            if (!entry.is_regular_file() || name.find("stockfish") == std::string::npos) continue;
+#ifdef _WIN32
+            if (entry.path().extension() == ".exe") return fs::canonical(entry.path(), ec);
+#else
+            // Android: als libstockfish.so mitgeliefert (dort darf sie ausgefuehrt werden); sonst ohne Endung
+            if (entry.path().extension() == ".so" || !entry.path().has_extension()) return fs::canonical(entry.path(), ec);
+#endif
         }
     }
     if (auto path = variable("PATH")) {
@@ -82,6 +115,12 @@ std::optional<fs::path> findStockfish(const fs::path& exeDir) {
 namespace {
 
 fs::path userDir(const char* sub) {
+    if (!userDirOverride().empty()) {
+        const fs::path dir = userDirOverride() / sub;
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        return dir;
+    }
     fs::path base;
     if (auto profile = variable("USERPROFILE"))
         base = fs::path(*profile) / "Documents";
@@ -111,12 +150,7 @@ fs::path profileFile() { return userDir("Partien").parent_path() / "profil.json"
 
 std::string timestamp() {
     const std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-    std::tm tm{};
-#ifdef _WIN32
-    localtime_s(&tm, &t);
-#else
-    localtime_r(&t, &tm);
-#endif
+    const std::tm tm = localTime(t);
     char buf[32];
     std::strftime(buf, sizeof(buf), "%Y-%m-%d_%H%M%S", &tm);
     return buf;

@@ -1,5 +1,5 @@
-// Bereich "Statistik": Elo-Verlauf, Bilanz (gesamt, mit Weiss/Schwarz, je Bot), Genauigkeit,
-// Fehlerverteilung und die eigenen Eroeffnungen. Alles aus profil.json und den gespeicherten Partien.
+// Seite "Statistik": Elo-Verlauf, Bilanz als Ring, Genauigkeit je Partie, Zugqualitaet,
+// Ergebnisse je Bot und die eigenen Eroeffnungen. Alles aus profil.json und den gespeicherten Partien.
 
 #include "ui/gui_app.hpp"
 #include "ui/i18n.hpp"
@@ -16,99 +16,101 @@ namespace chess::ui {
 
 namespace {
 
-ImVec4 alpha(ImVec4 c, float a) {
-    c.w = a;
-    return c;
-}
-
 struct Tally {
     int w = 0, d = 0, l = 0;
     int games() const { return w + d + l; }
     double score() const { return games() ? (w + 0.5 * d) / games() * 100.0 : 0.0; }
 };
 
+std::string oneDecimal(double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.1f", v);
+    std::string s = buf;
+    if (!english()) std::replace(s.begin(), s.end(), '.', ',');
+    return s;
+}
+
+constexpr float kPi = 3.14159265f;
+
 }  // namespace
 
-void GuiApp::drawEloCurve(float height) {
+void GuiApp::drawEloCurve(float height, float width) {
     const Palette& c = theme_.p();
     const float s = theme_.scale;
     const auto& h = player_.history;
-    const float width = ImGui::GetContentRegionAvail().x;
+    if (width <= 0) width = ImGui::GetContentRegionAvail().x;
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const ImVec2 p1(p0.x + width, p0.y + height);
     ImGui::InvisibleButton("##elocurve", ImVec2(width, height));
     const bool hovered = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p0, p1, Theme::u32(alpha(c.surfaceRaised, 0.6f)), 6 * s);
     if (h.size() < 2) {
         const char* msg = tr("Die Kurve entsteht mit deinen gewerteten Partien.");
-        const ImVec2 ts = ImGui::CalcTextSize(msg);
-        dl->AddText(ImVec2((p0.x + p1.x - ts.x) * 0.5f, (p0.y + p1.y - ts.y) * 0.5f), Theme::u32(c.textMuted), msg);
+        // Umbrechen, damit der Hinweis auch auf schmalen Bildschirmen im Kasten bleibt
+        const float wrap = width - 24 * s;
+        const ImVec2 ts = ImGui::CalcTextSize(msg, nullptr, false, wrap);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p0.x + std::max(12 * s, (width - ts.x) * 0.5f), (p0.y + p1.y - ts.y) * 0.5f),
+                    Theme::u32(c.textMuted), msg, nullptr, wrap);
         return;
     }
     int lo = h.front().rating, hi = lo;
     for (const auto& pt : h) lo = std::min(lo, pt.rating), hi = std::max(hi, pt.rating);
-    lo -= 20;
-    hi += 20;
-    const float pad = 10 * s;
-    auto xAt = [&](size_t i) { return p0.x + pad + (width - 2 * pad) * static_cast<float>(i) / (h.size() - 1); };
-    auto yAt = [&](int r) { return p1.y - pad - (height - 2 * pad) * static_cast<float>(r - lo) / (hi - lo); };
+    // Raster auf runde Werte (50er), damit die Achse lesbar ist
+    lo = (lo - 10) / 50 * 50;
+    hi = (hi + 59) / 50 * 50;
+    const float padL = 44 * s, pad = 10 * s;
+    auto xAt = [&](size_t i) { return p0.x + padL + (width - padL - pad) * static_cast<float>(i) / (h.size() - 1); };
+    auto yAt = [&](int r) { return p1.y - pad - (height - 2 * pad) * static_cast<float>(r - lo) / std::max(1, hi - lo); };
 
-    // Flaeche unter der Kurve, dann die Linie
+    ImFont* f = ImGui::GetFont();
+    for (int r = lo; r <= hi; r += 50) {
+        const float yy = yAt(r);
+        dl->AddLine(ImVec2(p0.x + padL, yy), ImVec2(p1.x - pad, yy), Theme::u32(c.border), 1.0f);
+        const std::string t = std::to_string(r);
+        dl->AddText(f, 12.5f * s, ImVec2(p0.x, yy - 8 * s), Theme::u32(c.textMuted), t.c_str());
+    }
+
+    // Flaeche unter der Kurve, dann die Linie mit eckigen Punkten (gruen = gewonnen, rot = verloren)
     std::vector<ImVec2> line;
     for (size_t i = 0; i < h.size(); ++i) line.emplace_back(xAt(i), yAt(h[i].rating));
     std::vector<ImVec2> area = line;
     area.emplace_back(xAt(h.size() - 1), p1.y - pad);
     area.emplace_back(xAt(0), p1.y - pad);
-    dl->AddConcavePolyFilled(area.data(), static_cast<int>(area.size()), Theme::u32(c.accent, 0.14f));
-    dl->AddPolyline(line.data(), static_cast<int>(line.size()), Theme::u32(c.accent), ImDrawFlags_None, 2.0f * s);
-    dl->AddCircleFilled(line.back(), 4 * s, Theme::u32(c.accent));
-
-    // Hoechst- und Tiefstwert als ruhige Beschriftung
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%d", hi - 20);
-    dl->AddText(ImGui::GetFont(), 13 * s, ImVec2(p0.x + 6 * s, p0.y + 4 * s), Theme::u32(c.textMuted), buf);
-    std::snprintf(buf, sizeof(buf), "%d", lo + 20);
-    dl->AddText(ImGui::GetFont(), 13 * s, ImVec2(p0.x + 6 * s, p1.y - 20 * s), Theme::u32(c.textMuted), buf);
+    dl->AddConcavePolyFilled(area.data(), static_cast<int>(area.size()), Theme::u32(c.accent, 0.22f));
+    dl->AddPolyline(line.data(), static_cast<int>(line.size()), Theme::u32(c.ink), ImDrawFlags_None, 2.0f * s);
+    for (size_t i = 0; i < line.size(); ++i) {
+        const bool up = i > 0 && h[i].rating > h[i - 1].rating;
+        const bool down = i > 0 && h[i].rating < h[i - 1].rating;
+        const ImVec2 q = line[i];
+        const float r = 3.5f * s;
+        dl->AddRectFilled(ImVec2(q.x - r, q.y - r), ImVec2(q.x + r, q.y + r), Theme::u32(up ? c.qBest : down ? c.qBlunder : c.surface));
+        dl->AddRect(ImVec2(q.x - r, q.y - r), ImVec2(q.x + r, q.y + r), Theme::u32(c.ink), 0.0f, 0, 1.0f * s);
+    }
 
     if (hovered) {
         const float mx = ImGui::GetIO().MousePos.x;
         size_t k = 0;
         for (size_t i = 0; i < h.size(); ++i)
             if (std::abs(xAt(i) - mx) < std::abs(xAt(k) - mx)) k = i;
-        dl->AddCircle(line[k], 6 * s, Theme::u32(c.text), 0, 1.5f * s);
+        dl->AddLine(ImVec2(line[k].x, p0.y + pad), ImVec2(line[k].x, p1.y - pad), Theme::u32(c.ink, 0.5f), 1.0f * s);
         std::string tip = tr("Elo ") + std::to_string(h[k].rating);
-        if (!h[k].opponent.empty()) tip += tr("\nGegen ") + h[k].opponent;
+        if (!h[k].opponent.empty()) tip += tr("\nGegen ") + displayPlayer(h[k].opponent);
         if (h[k].date.size() >= 10)
             tip += "\n" + h[k].date.substr(8, 2) + "." + h[k].date.substr(5, 2) + "." + h[k].date.substr(0, 4);
         ImGui::SetTooltip("%s", tip.c_str());
     }
 }
 
-void GuiApp::panelStats() {
+void GuiApp::pageStats() {
     const Palette& c = theme_.p();
     const float s = theme_.scale;
     if (ImGui::GetTime() - gamesScannedAt_ > 4.0) scanSavedGames();
-    ImGui::BeginChild("##stats", ImVec2(0, 0), ImGuiChildFlags_None);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImFont* hf = theme_.heading ? theme_.heading : ImGui::GetFont();
+    ImFont* sf = theme_.strong ? theme_.strong : ImGui::GetFont();
+    ImFont* f = ImGui::GetFont();
 
-    // --- Elo ----------------------------------------------------------------------------
-    {
-        const ImVec2 p0 = ImGui::GetCursorScreenPos();
-        const float cw = ImGui::GetContentRegionAvail().x / 3;
-        const std::string vals[3] = {std::to_string(player_.rating), std::to_string(player_.peak),
-                                     std::to_string(player_.games)};
-        const char* labels[3] = {"Elo", tr("Bestwert"), tr("gewertete Partien")};
-        for (int i = 0; i < 3; ++i) {
-            dl->AddText(hf, 28 * s, ImVec2(p0.x + i * cw, p0.y), Theme::u32(i == 0 ? c.accent : c.text), vals[i].c_str());
-            dl->AddText(ImGui::GetFont(), 14 * s, ImVec2(p0.x + i * cw, p0.y + 32 * s), Theme::u32(c.textMuted), labels[i]);
-        }
-        ImGui::Dummy(ImVec2(0, 54 * s));
-    }
-    drawEloCurve(120 * s);
-
-    // --- Aus den gespeicherten Partien ------------------------------------------------------
+    // --- Daten aus den gespeicherten Partien -------------------------------------------------
     Tally all, asWhite, asBlack;
     std::map<std::string, Tally> byOpponent;
     std::map<std::string, Tally> byOpening;
@@ -128,107 +130,214 @@ void GuiApp::panelStats() {
         for (size_t q = 0; q < counts.size(); ++q) counts[q] += g.countsYou[q];
         if (g.accuracyYou) accuracies.push_back(*g.accuracyYou);
     }
+    double accAvg = 0;
+    for (double a : accuracies) accAvg += a;
+    if (!accuracies.empty()) accAvg /= static_cast<double>(accuracies.size());
 
-    sectionTitle(tr("Bilanz"));
-    if (all.games() == 0) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(c.textMuted, "%s", tr("Noch keine beendeten Partien von dir gespeichert."));
-        ImGui::PopTextWrapPos();
-    } else {
-        auto bar = [&](const char* label, const Tally& t) {
-            const float fullW = ImGui::GetContentRegionAvail().x;
-            const ImVec2 p0 = ImGui::GetCursorScreenPos();
-            // Siege – Remis – Niederlagen, wie in Turniertabellen
-            const std::string nums = std::to_string(t.w) + " – " + std::to_string(t.d) + " – " + std::to_string(t.l) +
-                                     "   (" + std::to_string(static_cast<int>(std::lround(t.score()))) + " %)";
-            dl->AddText(ImGui::GetFont(), 16 * s, p0, Theme::u32(c.text), label);
-            const float nw = ImGui::GetFont()->CalcTextSizeA(15 * s, FLT_MAX, 0.0f, nums.c_str()).x;
-            dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(p0.x + fullW - nw, p0.y), Theme::u32(c.textMuted), nums.c_str());
-            const float y = p0.y + 22 * s;
-            const float total = static_cast<float>(std::max(1, t.games()));
-            float x = p0.x;
-            const float parts[3] = {t.w / total, t.d / total, t.l / total};
-            const ImVec4 cols[3] = {c.qBest, c.textMuted, c.qBlunder};
-            for (int i = 0; i < 3; ++i) {
-                const float ww = fullW * parts[i];
-                if (ww > 0) dl->AddRectFilled(ImVec2(x, y), ImVec2(x + ww, y + 6 * s), Theme::u32(cols[i]), 3 * s);
-                x += ww;
-            }
-            ImGui::Dummy(ImVec2(fullW, 36 * s));
-        };
-        bar(tr("Gesamt"), all);
-        if (asWhite.games()) bar(tr("Mit Weiß"), asWhite);
-        if (asBlack.games()) bar(tr("Mit Schwarz"), asBlack);
+    PageFrame pf = pageHeader(tr("Statistik"), tr("Wie du spielst – aus deinen gewerteten und gespeicherten Partien."));
+    const float gap = 16 * s, pad = 16 * s;
+    float y = pf.y;
 
-        sectionTitle(tr("Gegen die Bots"));
-        std::vector<std::pair<std::string, Tally>> opp(byOpponent.begin(), byOpponent.end());
-        std::sort(opp.begin(), opp.end(), [](const auto& a, const auto& b) { return a.second.games() > b.second.games(); });
-        for (const auto& [name, t] : opp) bar(displayPlayer(name).c_str(), t);
-    }
-
-    // --- Genauigkeit ----------------------------------------------------------------------
-    if (!accuracies.empty()) {
-        sectionTitle(tr("Genauigkeit"));
-        double sum = 0;
-        for (double a : accuracies) sum += a;
-        const double avg = sum / accuracies.size();
-        const size_t recentN = std::min<size_t>(5, accuracies.size());
-        double recent = 0;
-        for (size_t i = accuracies.size() - recentN; i < accuracies.size(); ++i) recent += accuracies[i];
-        recent /= static_cast<double>(recentN);
-        const ImVec2 p0 = ImGui::GetCursorScreenPos();
-        char buf[32];
-        std::snprintf(buf, sizeof(buf), "%.1f", avg);
-        std::string a = buf;
-        std::replace(a.begin(), a.end(), '.', ',');
-        dl->AddText(hf, 30 * s, p0, Theme::u32(c.text), a.c_str());
-        const float aw = hf->CalcTextSizeA(30 * s, FLT_MAX, 0.0f, a.c_str()).x;
-        dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(p0.x + aw + 8 * s, p0.y + 4 * s), Theme::u32(c.textMuted),
-                    (tr("im Schnitt aus ") + std::to_string(accuracies.size()) + tr(" analysierten Partien")).c_str());
-        const double diff = recent - avg;
-        std::snprintf(buf, sizeof(buf), "%+.1f", diff);
-        std::string trend = std::string(tr("letzte ")) + std::to_string(recentN) + ": " + buf;
-        std::replace(trend.begin(), trend.end(), '.', ',');
-        dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(p0.x + aw + 8 * s, p0.y + 22 * s),
-                    Theme::u32(diff >= 0 ? c.qBest : c.qMistake), trend.c_str());
-        ImGui::Dummy(ImVec2(0, 48 * s));
-
-        // Fehlerverteilung
-        const MoveQuality errs[] = {MoveQuality::Inaccuracy, MoveQuality::Mistake, MoveQuality::Miss, MoveQuality::Blunder};
-        for (MoveQuality q : errs) {
-            const int n = counts[static_cast<size_t>(q)];
-            const ImVec2 rp = ImGui::GetCursorScreenPos();
-            theme_.qualityBadge(dl, q, ImVec2(rp.x + 9 * s, rp.y + 10 * s), 9 * s);
-            dl->AddText(ImGui::GetFont(), 16 * s, ImVec2(rp.x + 26 * s, rp.y), Theme::u32(c.text), tr(qualityName(q)).c_str());
-            const std::string v = std::to_string(n) + (accuracies.empty() ? "" : "  (" +
-                                  std::to_string(static_cast<int>(std::lround(n / static_cast<double>(accuracies.size())))) +
-                                  tr(" pro Partie)"));
-            const float vw = ImGui::GetFont()->CalcTextSizeA(15 * s, FLT_MAX, 0.0f, v.c_str()).x;
-            dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(rp.x + ImGui::GetContentRegionAvail().x - vw, rp.y),
-                        Theme::u32(c.textMuted), v.c_str());
-            ImGui::Dummy(ImVec2(0, 26 * s));
+    // --- Kennzahlen ---------------------------------------------------------------------
+    {
+        const float th = 92 * s;
+        const int tcols = narrow_ ? 2 : 5;  // Handy: zwei Kacheln pro Zeile
+        const float tw = (pf.W - (tcols - 1) * 10 * s) / tcols;
+        const std::string vals[5] = {std::to_string(player_.rating), std::to_string(player_.peak), std::to_string(player_.games),
+                                     all.games() ? std::to_string(static_cast<int>(std::lround(all.score()))) + " %" : "–",
+                                     accuracies.empty() ? "–" : oneDecimal(accAvg)};
+        const char* labels[5] = {"Elo", tr("Bestwert"), tr("gewertete Partien"), tr("Punkte aus allen Partien"),
+                                 tr("Genauigkeit im Schnitt")};
+        for (int i = 0; i < 5; ++i) {
+            const ImVec2 a(pf.x0 + (i % tcols) * (tw + 10 * s), y + (i / tcols) * (th + 10 * s));
+            statTile(dl, a, ImVec2(a.x + tw, a.y + th), vals[i], labels[i], i == 0 ? c.accent : c.text);
         }
+        y += ((5 + tcols - 1) / tcols) * (th + 10 * s) - 10 * s + gap;
     }
 
-    // --- Eroeffnungen ----------------------------------------------------------------------
-    if (!byOpening.empty()) {
-        sectionTitle(tr("Deine Eröffnungen"));
-        std::vector<std::pair<std::string, Tally>> ops(byOpening.begin(), byOpening.end());
+    // --- Elo-Verlauf | Bilanz-Ring -------------------------------------------------------------
+    {
+        const float h = 300 * s;
+        const float rightW = narrow_ ? pf.W : std::clamp(pf.W * 0.30f, 280 * s, 360 * s);
+        const float leftW = narrow_ ? pf.W : pf.W - rightW - gap;
+        theme_.box(dl, ImVec2(pf.x0, y), ImVec2(pf.x0 + leftW, y + h));
+        dl->AddText(sf, 16 * s, ImVec2(pf.x0 + pad, y + pad), Theme::u32(c.text), tr("Elo-Verlauf"));
+        ImGui::SetCursorScreenPos(ImVec2(pf.x0 + pad, y + pad + 32 * s));
+        drawEloCurve(h - 2 * pad - 32 * s, leftW - 2 * pad);
+
+        if (narrow_) y += h + gap;  // Handy: Ring unter die Kurve
+        const float rx = narrow_ ? pf.x0 : pf.x0 + leftW + gap;
+        theme_.box(dl, ImVec2(rx, y), ImVec2(rx + rightW, y + h));
+        dl->AddText(sf, 16 * s, ImVec2(rx + pad, y + pad), Theme::u32(c.text), tr("Bilanz"));
+        const ImVec2 ctr(rx + rightW * 0.5f, y + pad + 34 * s + 86 * s);
+        const float r = 74 * s, thick = 26 * s;
+        if (all.games() == 0) {
+            dl->AddCircle(ctr, r, Theme::u32(c.border), 64, thick);
+        } else {
+            const float parts[3] = {static_cast<float>(all.w), static_cast<float>(all.d), static_cast<float>(all.l)};
+            const ImVec4 cols[3] = {c.qBest, c.textMuted, c.qBlunder};
+            float a0 = -kPi * 0.5f;
+            for (int i = 0; i < 3; ++i) {
+                if (parts[i] <= 0) continue;
+                const float a1 = a0 + 2 * kPi * parts[i] / all.games();
+                dl->PathArcTo(ctr, r, a0, a1, 48);
+                dl->PathStroke(Theme::u32(cols[i]), ImDrawFlags_None, thick);
+                a0 = a1;
+            }
+        }
+        dl->AddCircle(ctr, r + thick * 0.5f, Theme::u32(c.ink), 64, 1.5f * s);
+        dl->AddCircle(ctr, r - thick * 0.5f, Theme::u32(c.ink), 64, 1.5f * s);
+        const std::string pct = all.games() ? std::to_string(static_cast<int>(std::lround(all.score()))) + "%" : "–";
+        const ImVec2 ps = hf->CalcTextSizeA(30 * s, FLT_MAX, 0.0f, pct.c_str());
+        dl->AddText(hf, 30 * s, ImVec2(ctr.x - ps.x * 0.5f, ctr.y - ps.y * 0.6f), Theme::u32(c.text), pct.c_str());
+        const char* ptsLabel = tr("Punkte");
+        const ImVec2 ls = f->CalcTextSizeA(13 * s, FLT_MAX, 0.0f, ptsLabel);
+        dl->AddText(f, 13 * s, ImVec2(ctr.x - ls.x * 0.5f, ctr.y + ps.y * 0.4f), Theme::u32(c.textMuted), ptsLabel);
+        // Legende
+        const char* names[3] = {tr("Siege"), tr("Remis"), tr("Niederlagen")};
+        const int vals[3] = {all.w, all.d, all.l};
+        const ImVec4 cols[3] = {c.qBest, c.textMuted, c.qBlunder};
+        const float ly = y + h - pad - 22 * s;
+        const float lw = (rightW - 2 * pad) / 3;
+        for (int i = 0; i < 3; ++i) {
+            const float lx = rx + pad + i * lw;
+            dl->AddRectFilled(ImVec2(lx, ly + 4 * s), ImVec2(lx + 12 * s, ly + 16 * s), Theme::u32(cols[i]));
+            dl->AddRect(ImVec2(lx, ly + 4 * s), ImVec2(lx + 12 * s, ly + 16 * s), Theme::u32(c.ink), 0.0f, 0, 1.0f * s);
+            const std::string t = std::to_string(vals[i]) + " " + names[i];
+            dl->AddText(f, 13.5f * s, ImVec2(lx + 18 * s, ly + 1 * s), Theme::u32(c.text), t.c_str());
+        }
+        y += h + gap;
+    }
+
+    // --- Genauigkeit je Partie | Zugqualitaet ------------------------------------------------------
+    {
+        const float h = 290 * s;
+        const float leftW = narrow_ ? pf.W : (pf.W - gap) * 0.58f;
+        const float rightW = narrow_ ? pf.W : pf.W - gap - leftW;
+        theme_.box(dl, ImVec2(pf.x0, y), ImVec2(pf.x0 + leftW, y + h));
+        dl->AddText(sf, 16 * s, ImVec2(pf.x0 + pad, y + pad), Theme::u32(c.text), tr("Genauigkeit je Partie"));
+        if (accuracies.empty()) {
+            dl->AddText(f, 15 * s, ImVec2(pf.x0 + pad, y + pad + 40 * s), Theme::u32(c.textMuted),
+                        tr("Noch keine analysierte Partie. Nach jeder Partie wird automatisch analysiert."));
+        } else {
+            const size_t n = std::min<size_t>(accuracies.size(), 30);
+            const size_t first = accuracies.size() - n;
+            const float gx = pf.x0 + pad + 30 * s, gy0 = y + pad + 34 * s, gy1 = y + h - pad - 4 * s;
+            const float gw = leftW - 2 * pad - 30 * s;
+            auto yAt = [&](double v) { return gy1 - (gy1 - gy0) * static_cast<float>(std::clamp(v, 0.0, 100.0) / 100.0); };
+            for (int v = 0; v <= 100; v += 25) {
+                dl->AddLine(ImVec2(gx, yAt(v)), ImVec2(gx + gw, yAt(v)), Theme::u32(c.border), 1.0f);
+                dl->AddText(f, 12 * s, ImVec2(pf.x0 + pad, yAt(v) - 8 * s), Theme::u32(c.textMuted), std::to_string(v).c_str());
+            }
+            const float slot = gw / static_cast<float>(n);
+            const float bw = std::min(slot * 0.7f, 28 * s);
+            for (size_t i = 0; i < n; ++i) {
+                const double v = accuracies[first + i];
+                const float x = gx + slot * (i + 0.5f) - bw * 0.5f;
+                const ImVec4 col = v >= 85 ? c.qBest : v >= 70 ? c.qInaccuracy : c.qMistake;
+                const ImVec2 a(x, yAt(v)), b(x + bw, gy1);
+                dl->AddRectFilled(a, b, Theme::u32(col));
+                dl->AddRect(a, b, Theme::u32(c.ink), 0.0f, 0, 1.0f * s);
+                if (ImGui::IsMouseHoveringRect(ImVec2(x, gy0), b))
+                    ImGui::SetTooltip("%s %s %%", tr("Genauigkeit"), oneDecimal(v).c_str());
+            }
+            // Schnitt als gestrichelte Linie mit gelbem Etikett
+            const float ay = yAt(accAvg);
+            for (float x = gx; x < gx + gw; x += 12 * s)
+                dl->AddLine(ImVec2(x, ay), ImVec2(std::min(x + 6 * s, gx + gw), ay), Theme::u32(c.ink), 1.5f * s);
+            const std::string avgT = tr("Schnitt ") + oneDecimal(accAvg);
+            const ImVec2 at = f->CalcTextSizeA(13 * s, FLT_MAX, 0.0f, avgT.c_str());
+            const ImVec2 l0(gx + gw - at.x - 10 * s, ay - at.y - 8 * s), l1(gx + gw, ay - 2 * s);
+            theme_.box(dl, l0, l1, c.highlight, 1.0f);
+            dl->AddText(f, 13 * s, ImVec2(l0.x + 5 * s, l0.y + 3 * s), Theme::u32(c.highlightText), avgT.c_str());
+        }
+
+        if (narrow_) y += h + gap;
+        const float rx = narrow_ ? pf.x0 : pf.x0 + leftW + gap;
+        theme_.box(dl, ImVec2(rx, y), ImVec2(rx + rightW, y + h));
+        dl->AddText(sf, 16 * s, ImVec2(rx + pad, y + pad), Theme::u32(c.text), tr("Deine Züge nach Qualität"));
+        const MoveQuality order[] = {MoveQuality::Brilliant, MoveQuality::Great,      MoveQuality::Best,    MoveQuality::Excellent,
+                                     MoveQuality::Good,      MoveQuality::Inaccuracy, MoveQuality::Mistake, MoveQuality::Miss,
+                                     MoveQuality::Blunder};
+        int maxN = 1;
+        for (MoveQuality q : order) maxN = std::max(maxN, counts[static_cast<size_t>(q)]);
+        const float rowH = (h - 2 * pad - 34 * s) / 9;
+        const float labelW = 150 * s;
+        for (size_t i = 0; i < std::size(order); ++i) {
+            const MoveQuality q = order[i];
+            const int n = counts[static_cast<size_t>(q)];
+            const float ry = y + pad + 34 * s + i * rowH;
+            theme_.qualityBadge(dl, q, ImVec2(rx + pad + 9 * s, ry + rowH * 0.5f), 9 * s);
+            dl->AddText(f, 14 * s, ImVec2(rx + pad + 26 * s, ry + rowH * 0.5f - 8 * s), Theme::u32(c.text), tr(qualityName(q)).c_str());
+            const float bx = rx + pad + labelW, bwMax = rightW - 2 * pad - labelW - 40 * s;
+            const float bw = bwMax * static_cast<float>(n) / static_cast<float>(maxN);
+            if (n > 0) {
+                dl->AddRectFilled(ImVec2(bx, ry + rowH * 0.25f), ImVec2(bx + bw, ry + rowH * 0.75f), Theme::u32(theme_.quality(q)));
+                dl->AddRect(ImVec2(bx, ry + rowH * 0.25f), ImVec2(bx + bw, ry + rowH * 0.75f), Theme::u32(c.ink), 0.0f, 0, 1.0f * s);
+            }
+            dl->AddText(f, 13.5f * s, ImVec2(bx + bw + 8 * s, ry + rowH * 0.5f - 8 * s), Theme::u32(c.textMuted),
+                        std::to_string(n).c_str());
+        }
+        y += h + gap;
+    }
+
+    // --- Fehler-Karte, Phasen, Tageszeit, Eroeffnungsbaum (viz.cpp) -------------------------------
+    y = statsVisuals(pf.x0, pf.W, y);
+
+    // --- Gegen die Bots | Eroeffnungen | Weiss/Schwarz -------------------------------------------
+    {
+        const float colW = narrow_ ? pf.W : (pf.W - 2 * gap) / 3;
+        auto bars = [&](float x, float top, const char* title, const std::vector<std::pair<std::string, Tally>>& rows,
+                        float h) {
+            theme_.box(dl, ImVec2(x, top), ImVec2(x + colW, top + h));
+            dl->AddText(sf, 16 * s, ImVec2(x + pad, top + pad), Theme::u32(c.text), title);
+            float ry = top + pad + 36 * s;
+            if (rows.empty()) dl->AddText(f, 14.5f * s, ImVec2(x + pad, ry), Theme::u32(c.textMuted), tr("Noch keine Daten."));
+            for (const auto& [name, t] : rows) {
+                const float fullW = colW - 2 * pad;
+                const std::string nums = std::to_string(t.w) + "-" + std::to_string(t.d) + "-" + std::to_string(t.l);
+                const float nw = f->CalcTextSizeA(13.5f * s, FLT_MAX, 0.0f, nums.c_str()).x;
+                dl->PushClipRect(ImVec2(x + pad, ry), ImVec2(x + pad + fullW - nw - 10 * s, ry + 20 * s), true);
+                dl->AddText(f, 14.5f * s, ImVec2(x + pad, ry), Theme::u32(c.text), name.c_str());
+                dl->PopClipRect();
+                dl->AddText(f, 13.5f * s, ImVec2(x + pad + fullW - nw, ry + 1 * s), Theme::u32(c.textMuted), nums.c_str());
+                const float by = ry + 22 * s;
+                const float total = static_cast<float>(std::max(1, t.games()));
+                float bx = x + pad;
+                const float parts[3] = {t.w / total, t.d / total, t.l / total};
+                const ImVec4 cols[3] = {c.qBest, c.textMuted, c.qBlunder};
+                for (int i = 0; i < 3; ++i) {
+                    const float ww = fullW * parts[i];
+                    if (ww > 0) dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + ww, by + 10 * s), Theme::u32(cols[i]));
+                    bx += ww;
+                }
+                dl->AddRect(ImVec2(x + pad, by), ImVec2(x + pad + fullW, by + 10 * s), Theme::u32(c.ink), 0.0f, 0, 1.0f * s);
+                ry += 46 * s;
+            }
+        };
+        std::vector<std::pair<std::string, Tally>> opp;
+        for (const auto& [name, t] : byOpponent) opp.emplace_back(displayPlayer(name), t);
+        std::sort(opp.begin(), opp.end(), [](const auto& a, const auto& b) { return a.second.games() > b.second.games(); });
+        if (opp.size() > 8) opp.resize(8);
+        std::vector<std::pair<std::string, Tally>> ops;
+        for (const auto& [name, t] : byOpening) ops.emplace_back(localizedOpeningName(name, english()), t);
         std::sort(ops.begin(), ops.end(), [](const auto& a, const auto& b) { return a.second.games() > b.second.games(); });
         if (ops.size() > 8) ops.resize(8);
-        for (const auto& [name, t] : ops) {
-            const ImVec2 p0 = ImGui::GetCursorScreenPos();
-            const float fullW = ImGui::GetContentRegionAvail().x;
-            const std::string right = std::to_string(t.games()) + "×, " + std::to_string(static_cast<int>(std::lround(t.score()))) + " %";
-            const float rw = ImGui::GetFont()->CalcTextSizeA(15 * s, FLT_MAX, 0.0f, right.c_str()).x;
-            dl->PushClipRect(p0, ImVec2(p0.x + fullW - rw - 10 * s, p0.y + 24 * s), true);
-            dl->AddText(ImGui::GetFont(), 16 * s, p0, Theme::u32(c.text), localizedOpeningName(name, english()).c_str());
-            dl->PopClipRect();
-            dl->AddText(ImGui::GetFont(), 15 * s, ImVec2(p0.x + fullW - rw, p0.y), Theme::u32(c.textMuted), right.c_str());
-            ImGui::Dummy(ImVec2(fullW, 26 * s));
-        }
+        std::vector<std::pair<std::string, Tally>> colors;
+        if (asWhite.games()) colors.emplace_back(tr("Mit Weiß"), asWhite);
+        if (asBlack.games()) colors.emplace_back(tr("Mit Schwarz"), asBlack);
+        // Nebeneinander gleich hoch; auf dem Handy untereinander, jeder Kasten so hoch wie sein Inhalt
+        const size_t rowsMax = std::max<size_t>({opp.size(), ops.size(), colors.size(), 2});
+        auto heightFor = [&](size_t rows) { return pad + 36 * s + (narrow_ ? std::max<size_t>(rows, 1) : rowsMax) * 46 * s + pad; };
+        bars(pf.x0, y, tr("Gegen die Bots"), opp, heightFor(opp.size()));
+        if (narrow_) y += heightFor(opp.size()) + gap;
+        bars(narrow_ ? pf.x0 : pf.x0 + colW + gap, y, tr("Deine Eröffnungen"), ops, heightFor(ops.size()));
+        if (narrow_) y += heightFor(ops.size()) + gap;
+        bars(narrow_ ? pf.x0 : pf.x0 + 2 * (colW + gap), y, tr("Mit Weiß und Schwarz"), colors, heightFor(colors.size()));
+        y += heightFor(colors.size()) + gap;
     }
-    ImGui::EndChild();
+    pf.y = y;
+    pageEnd(pf);
 }
 
 }  // namespace chess::ui

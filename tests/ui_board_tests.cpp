@@ -210,7 +210,7 @@ TEST_CASE(settings_presets) {
 
     // Design und Koordinaten zaehlen nicht zur Schnellwahl
     AssistSettings s = AssistSettings::none();
-    s.darkTheme = false;
+    s.darkTheme = true;  // vom Standard (hell) abweichend
     s.coordinates = false;
     CHECK(s.sameAssists(AssistSettings::none()));
 }
@@ -218,7 +218,7 @@ TEST_CASE(settings_presets) {
 TEST_CASE(settings_save_and_load) {
     AssistSettings s = AssistSettings::none();
     s.annotations = false;
-    s.darkTheme = false;
+    s.darkTheme = true;  // vom Standard (hell) abweichend, muss also gespeichert werden
     const auto file = std::filesystem::temp_directory_path() / "chessengine_settings_test.json";
     CHECK(s.save(file));
 
@@ -226,7 +226,7 @@ TEST_CASE(settings_save_and_load) {
     CHECK(loaded.load(file));
     CHECK(loaded.sameAssists(s));
     CHECK(!loaded.annotations);
-    CHECK(!loaded.darkTheme);
+    CHECK(loaded.darkTheme);
     std::filesystem::remove(file);
 
     // Fehlende Felder behalten ihren Wert, Unsinn wird abgelehnt
@@ -235,6 +235,27 @@ TEST_CASE(settings_save_and_load) {
     CHECK(!partial.undo && partial.legalMoves);
     CHECK(!partial.fromJson("kein json"));
     CHECK(!AssistSettings{}.load(std::filesystem::temp_directory_path() / "gibt_es_nicht_123.json"));
+}
+
+TEST_CASE(ui_castle_by_moving_king_onto_rook) {
+    const Position pos = fromFen(PieceRegistry::standard(), "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
+    {
+        Harness h;
+        CHECK_EQ(san(pos, h.drag(pos, "e1", "h1")), std::string("O-O"));  // Koenig auf den Turm ziehen
+    }
+    {
+        Harness h;
+        CHECK_EQ(san(pos, h.drag(pos, "e1", "a1")), std::string("O-O-O"));
+    }
+    {
+        Harness h;
+        CHECK(!h.click(pos, "e1").has_value());
+        CHECK_EQ(san(pos, h.click(pos, "h1")), std::string("O-O"));  // Klick-Klick: Koenig, dann Turm
+    }
+    {
+        Harness h;
+        CHECK_EQ(san(pos, h.drag(pos, "e1", "g1")), std::string("O-O"));  // der klassische Weg geht weiter
+    }
 }
 
 TEST_CASE(ui_switch_selection_to_other_piece) {

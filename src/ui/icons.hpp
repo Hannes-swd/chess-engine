@@ -87,6 +87,9 @@ inline constexpr Icon thumbUp{0xe8dc};
 inline constexpr Icon checkPlain{0xe5ca};
 inline constexpr Icon forward{0xe5c8};
 inline constexpr Icon replay{0xe042};
+inline constexpr Icon fastForward{0xe01f};
+inline constexpr Icon up{0xe5d8};    // arrow_upward
+inline constexpr Icon down{0xe5db};  // arrow_downward
 inline constexpr Icon skipNext{0xe044};
 inline constexpr Icon skipPrev{0xe045};
 inline constexpr Icon threat{0xe1b3};  // gps_fixed

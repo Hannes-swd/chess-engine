@@ -37,7 +37,12 @@ struct TrainingData {
     std::map<std::string, int> openingRuns;   // Eroeffnung -> so oft geuebt
     std::map<std::string, int> openingClean;  // ... davon fehlerfrei
     std::vector<std::string> harvested;       // gespeicherte Partien (Dateinamen), aus denen schon gesammelt wurde
+    // Verlauf je Tag ("2026-11-27"): geloest, nicht geloest, Zahl der Aufgaben, die "sitzen" (Fach 5)
+    std::map<std::string, int> solvedOn, failedOn, learnedOn;
 };
+
+// Nach einer Aufgabe: Tagesverlauf fortschreiben (`day` = "JJJJ-MM-TT")
+void recordPuzzleResult(TrainingData& data, bool correct, const std::string& day);
 
 // Einordnung eines Fehlers in eine verstaendliche Fehlerart.
 std::string mistakeTheme(const Game& game, const MoveReview& review);
@@ -65,5 +70,17 @@ std::optional<double> accuracyFromComments(const PgnRecord& rec, Color side);
 
 // Wie oft kam welche Zugkategorie bei `side` vor (aus den Kommentaren "Patzer", "Fehler" ...).
 std::array<int, kQualityCount> qualityCountsFromComments(const PgnRecord& rec, Color side);
+
+// Alles, was die Kommentare ueber einen Halbzug verraten (fuer Grafiken)
+struct PlyFact {
+    Color mover = Color::White;
+    std::optional<double> accuracy;  // Genauigkeit dieses Zuges (0..100), wenn bewertet
+    int quality = -1;                // MoveQuality als Zahl, -1 = unbekannt
+    int thinkMs = -1;                // Bedenkzeit aus "[%emt 0:00:05.2]", -1 = unbekannt
+};
+std::vector<PlyFact> plyFactsFromComments(const PgnRecord& rec);
+
+// "[%emt h:mm:ss]" fuer eine Bedenkzeit in Millisekunden (Zehntel bleiben erhalten)
+std::string emtComment(int ms);
 
 }  // namespace chess

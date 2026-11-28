@@ -89,6 +89,7 @@ public:
     void requestBoardTheme(int i) { settings_.boardTheme = i, applyTheme(); }
     void requestPieceSet(int i) { settings_.pieceSet = i, applyTheme(); }
     void requestLanguage(int i) { settings_.language = i, applyTheme(); }
+    void requestScroll(float px) { pageScroll_ = px; }  // fuer Screenshots: ganze Seiten nach unten scrollen
     void requestPreview(int steps) { requestedPreview_ = steps; }  // nach der Analyse: bessere Variante zeigen
     // Testmodus (Screenshots): nichts auf die Platte schreiben – keine Partien, keine Elo, keine Einstellungen
     void setSandbox(bool on) { sandbox_ = on; }
@@ -107,6 +108,15 @@ public:
         settings_.sidebarExpanded = sidebar;
     }
     bool busy() const { return botThinking() || analysisRunning() || hintRunning(); }
+    // Handy/Android: App geht in den Hintergrund -> laufende Partie und Einstellungen sichern
+    void suspend() {
+        saveResume();
+        saveSettings();
+    }
+    // Zurueck-Taste (Android): eine Ebene zurueck; false = nichts mehr zurueck (App darf beendet werden)
+    bool handleBack();
+    // Schmales Hochformat (Handy): Navigation unten, Brett oben, Inhalt darunter
+    bool narrow() const { return narrow_; }
 
 private:
     // --- Spielablauf --------------------------------------------------------
@@ -140,7 +150,7 @@ private:
     void drawClock(Color side, ImVec2 min, ImVec2 max);
     void botEditor();
     void drawEvalBar(ImVec2 min, ImVec2 max);
-    void drawResultCard();
+    void drawResultCard(ImVec2 areaMin, ImVec2 areaMax);  // Ergebnis-Fenster ueber diesem Bereich
     // Rahmen (layout.cpp)
     void drawTopBar(float height);
     void drawNav(float width);
@@ -149,7 +159,6 @@ private:
     void panelPlay();
     void playSetup();
     void playMoves();
-    void panelBots();
     bool iconButton(const char* id, const char* glyph, const char* tooltip, bool active = false, float width = 0,
                     bool enabled = true);
     bool navItem(const char* glyph, const char* label, bool active, float width);
@@ -174,11 +183,9 @@ private:
     void tabAnalysis();
     void tabExport();
     // Gespeicherte Partien (games_panel.cpp)
-    void tabGames();
     void scanSavedGames();
     void openSavedGame(const std::filesystem::path& path);
     bool openPgn(const std::string& text, const std::filesystem::path& path);  // zum Nachspielen, nie gewertet
-    void tabSettings();
     void saveSettings();
     void applyTheme();
     bool card(const char* id, const std::string& title, const std::string& chip, const std::string& desc,
@@ -269,13 +276,72 @@ private:
     std::shared_ptr<std::atomic<int>> harvestDone_ = std::make_shared<std::atomic<int>>(0);
     int harvestTotal_ = 0;
 
-    // --- Statistik (stats_panel.cpp) ------------------------------------------------------
-    void panelStats();
+    // --- Ganze Seiten ohne Brett (pages.cpp, stats_panel.cpp) -------------------------------
+    // Bereiche, in denen kein Brett gebraucht wird, nutzen die volle Breite fuer Grafiken.
+    bool isPageMode() const;
+    struct PageFrame {
+        float x0 = 0, W = 0, y = 0;  // Inhaltsspalte (zentriert) und naechste freie Zeile
+    };
+    // Gelbes Kopfband ueber die ganze Breite mit Titel und Untertitel; liefert die Inhaltsspalte
+    PageFrame pageHeader(const char* title, const std::string& subtitle, float maxWidth = 1280.0f);
+    void pageEnd(const PageFrame& f);
+    bool chip(const char* id, const char* label, bool selected, ImVec2 at, float height);  // height in Pixeln
+    float chipWidth(const char* label) const;
+    void statTile(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::string& value, const char* label, const ImVec4& valueCol);
+    void pageBots();
+    void pageGames();
+    void pageStats();
+    void pageSettings();
+    void pageTraining();
+    bool settingsPart(int part);  // 0 Sprache & Hilfen, 1 Analyse/Klang/Engine, 2 Aussehen; true = geaendert
+
+    // --- Grafiken (viz.cpp) ------------------------------------------------------------------
+    ImVec4 scoreColor(double score) const;  // 0 = rot ... 1 = gruen
+    void drawMoveStrip(float height);       // ein Kaestchen je Zug in der Farbe seiner Bewertung
+    void drawMaterialCurve(float height);   // Materialbilanz ueber die Partie
+    void drawThinkTimes(float height);      // Bedenkzeit je Zug
+    bool hasThinkTimes() const;
+    const std::vector<int>& materialHistory();
+    std::vector<int> materialDiff_;
+    int materialGen_ = -1, materialPly_ = -1;
+    std::vector<int> thinkMs_;  // Bedenkzeit je Halbzug (ms), -1 = unbekannt
+    struct GameFacts {
+        bool youPlay = false, youWhite = false, standardStart = true;
+        double score = -1;  // aus deiner Sicht 1 / 0,5 / 0, -1 = unbeendet oder nicht deine Partie
+        std::vector<std::string> san;
+        std::vector<int> errorSquares;  // Zielfelder deiner Fehler (x + 8 * y)
+        double phaseSum[3] = {};        // Genauigkeit summiert: Eroeffnung, Mittelspiel, Endspiel
+        int phaseN[3] = {};
+        int hour = -1, weekday = -1;
+    };
+    std::map<std::string, GameFacts> factsCache_;
+    float statsVisuals(float x0, float W, float y);  // Fehler-Karte, Phasen, Tageszeit, Eroeffnungsbaum
+    int treeSide_ = 0;                                // Eroeffnungsbaum: 0 Weiss, 1 Schwarz
+    void drawTrainingProgress(ImVec2 a, ImVec2 b);
+    std::vector<Move> threatMoves() const;
+    std::filesystem::path selectedGame_;
+    std::map<std::string, Position> gamePosCache_;  // Endstellung je Partie-Datei (Vorschau)
+    std::vector<Position> openingPos_;              // Stellung nach jeder Eroeffnungslinie (Karten)
+    float pageScroll_ = -1;
+    // --- Handy-Layout (phone.cpp) ------------------------------------------------------------
+    void framePhone(ImVec2 full);
+    void drawTopBarPhone(float height);
+    void drawBottomNav(float height);
+    void drawMoreSheet(ImVec2 bottomLeft, float width);
+    void drawHomePhone();
+    void pagePluginsPhone();          // Handy: Plugins als eine Spalte (Liste oder Details)
+    bool pluginDetailOpen_ = false;  // Handy: Detailansicht eines Plugins offen
+    void touchScroll();  // im aktuellen Fenster: senkrechtes Wischen scrollt
+    bool narrow_ = false;
+    float bandH_ = 124;  // Hoehe des letzten Kopfbands (die Startseite setzt die Serie hinein)      // Handy-Layout (schmales Hochformat), jedes Bild neu bestimmt
+    bool moreOpen_ = false;    // Handy: Menue "Mehr" der unteren Leiste offen
+    float touchScrollY_ = 0;   // Handy: Wischen zum Scrollen
+    int openingSide_ = 0;                           // 0 alle, 1 fuer Weiss, 2 fuer Schwarz, 3 geuebt
     // --- Startseite (home_panel.cpp) -----------------------------------------------------------
     void drawHome();
     std::filesystem::path homeLastPath_;
     std::optional<Position> homeLastPos_;
-    void drawEloCurve(float height);
+    void drawEloCurve(float height, float width = 0);
 
     // --- Weiteres -----------------------------------------------------------------------
     void createOwnBot();
@@ -377,6 +443,13 @@ private:
     bool flipped_ = false;
     bool zen_ = false;
     bool resultDismissed_ = false;
+    bool autoplay_ = false;  // Partie nachspielen: Zuege laufen von selbst ab
+    double autoplayAt_ = 0;
+    int autoplayTarget_ = -1;     // Zeitraffer: hier anhalten (Ansicht), -1 = bis zum Ende
+    double autoplayStep_ = 0.9;   // Sekunden pro Zug
+    // Zeitraffer in der Analyse: schnell ueber ruhige Zuege, Halt am naechsten wichtigen Moment
+    std::vector<int> keyMoments() const;  // Ansichten (Halbzug + 1) mit Fehlern, starken Zuegen, Umschwuengen
+    void startTimelapse();
     int lastScrolledPly_ = -1;
 
     // Gespeicherte Partien: Liste im Bereich Partien; eine geoeffnete Partie behaelt ihre Namen und Tags
@@ -392,6 +465,7 @@ private:
     std::vector<SavedGame> savedGames_;
     double gamesScannedAt_ = -1000;
     PgnTags loadedTags_;
+    const GameFacts& gameFacts(const SavedGame& g);  // einmal je Datei ausgewertet (viz.cpp)
 
     std::filesystem::path savePath_;
     int savedGen_ = -1;

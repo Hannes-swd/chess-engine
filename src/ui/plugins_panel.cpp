@@ -293,6 +293,9 @@ void GuiApp::drawMiniBoard(ImDrawList* dl, const Position& pos, ImVec2 p0, float
                 BoardView::drawPiece(dl, theme_, pos.registry().get(pc.type), pc.color,
                                      ImVec2(a.x + cell * 0.5f, a.y + cell * 0.5f), cell);
         }
+    // Tinten-Rahmen wie bei allen Kaesten
+    dl->AddRect(o, ImVec2(o.x + cell * pos.width(), o.y + cell * pos.height()), Theme::u32(c.ink), 0.0f, 0,
+                1.5f * theme_.scale);
 }
 
 // ===========================================================================
@@ -359,7 +362,7 @@ void GuiApp::drawPluginDetail() {
                             IM_COL32_WHITE, 8 * s);
     } else if (sum.start) {
         dl->AddRectFilled(ImVec2(pv0.x - 6 * s, pv0.y - 6 * s), ImVec2(pv0.x + prevS + 6 * s, pv0.y + prevS + 6 * s),
-                          Theme::u32(pluginColor(*info)), 10 * s);
+                          Theme::u32(pluginColor(*info)), 0.0f);
         drawMiniBoard(dl, *sum.start, pv0, prevS);
     }
 
@@ -447,7 +450,7 @@ void GuiApp::panelPlugins() {
         ImGui::PopStyleColor();
     }
     ImGui::Dummy(ImVec2(0, 4 * s));
-    if (plugins_.empty()) ImGui::TextColored(c.textMuted, tr("Der Plugin-Ordner ist leer."));
+    if (plugins_.empty()) ImGui::TextColored(c.textMuted, "%s", tr("Der Plugin-Ordner ist leer."));
 
     std::vector<const plugins::PluginInfo*> available, active;
     for (const std::string& id : settings_.plugins)
@@ -512,8 +515,8 @@ void GuiApp::panelPlugins() {
 
             const bool selected = pluginSel_ == p.id;
             const ImVec2 p1(p0.x + w, p0.y + rowH);
-            dl->AddRectFilled(p0, p1, Theme::u32(hovered ? c.surfaceRaised : c.surface), 8 * s);
-            if (selected) dl->AddRect(p0, p1, Theme::u32(c.accent), 8 * s, 0, 1.5f * s);
+            dl->AddRectFilled(p0, p1, Theme::u32(hovered ? c.surfaceRaised : c.surface), 0.0f);
+            if (selected) dl->AddRect(p0, p1, Theme::u32(c.accent), 0.0f, 0, 1.5f * s);
             drawPluginIcon(dl, p, ImVec2(p0.x + 7 * s, p0.y + (rowH - iconS) * 0.5f), iconS);
             const float tx = p0.x + 7 * s + iconS + 9 * s;
             std::string label = p.displayName(english());
@@ -620,9 +623,256 @@ void GuiApp::panelPlugins() {
     }
     ImGui::PopStyleColor();
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(tr("Anleitung: Ordner mit plugin.json, main.lua und optional icon.png in den Plugin-Ordner legen"));
+        ImGui::SetTooltip("%s", tr("Anleitung: Ordner mit plugin.json, main.lua und optional icon.png in den Plugin-Ordner legen"));
 
+    touchScroll();  // Handy: Wischen scrollt
     ImGui::EndChild();
+}
+
+// ===========================================================================
+// Handy: eine Spalte – Liste (Aktiv mit Pfeilen statt Ziehen, Verfuegbar mit +) oder Detailansicht
+// ===========================================================================
+
+void GuiApp::pagePluginsPhone() {
+    const Palette& c = theme_.p();
+    const float s = theme_.scale;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* sf = theme_.strong ? theme_.strong : ImGui::GetFont();
+    ImFont* f = ImGui::GetFont();
+    const float gap = 12 * s;
+    const float btn = 22.0f * s + 2 * ImGui::GetStyle().FramePadding.y;
+
+    const plugins::PluginInfo* info = nullptr;
+    if (pluginDetailOpen_)
+        for (const auto& p : plugins_)
+            if (p.id == pluginSel_) info = &p;
+
+    // --- Detailansicht ------------------------------------------------------------------------
+    if (info) {
+        const PluginSummary& sum = pluginSummary(*info);
+        PageFrame pf = pageHeader(info->displayName(english()).c_str(), tr("Plugin"));
+        const float W = pf.W, x0 = pf.x0;
+        float y = pf.y;
+        ImGui::SetCursorScreenPos(ImVec2(x0, y));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        if (ImGui::Button((std::string(icon::prev) + "  " + tr("Alle Plugins")).c_str(), ImVec2(0, 40 * s))) pluginDetailOpen_ = false;
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        y += 48 * s;
+
+        // Kopf: Icon, Herkunft, Status
+        const float iconS = 64 * s;
+        drawPluginIcon(dl, *info, ImVec2(x0, y), iconS);
+        const float tx = x0 + iconS + 14 * s, tw = x0 + W - tx;
+        std::string meta;
+        if (!info->version.empty()) meta += tr("Version ") + info->version;
+        if (!info->author.empty()) meta += (meta.empty() ? tr("von ") : tr(", von ")) + info->author;
+        dl->AddText(f, 14 * s, ImVec2(tx, y + 4 * s), Theme::u32(c.textMuted), meta.c_str(), nullptr, tw);
+        const auto rank = std::find(settings_.plugins.begin(), settings_.plugins.end(), info->id);
+        const bool active = rank != settings_.plugins.end();
+        const std::string chipText = active ? tr("Aktiv, Platz ") + std::to_string(rank - settings_.plugins.begin() + 1) + tr(" von ") +
+                                                  std::to_string(settings_.plugins.size())
+                                            : tr("Nicht aktiv");
+        const ImVec2 cs = sf->CalcTextSizeA(14 * s, FLT_MAX, 0.0f, chipText.c_str());
+        const ImVec2 ca(tx, y + 34 * s), cb(tx + cs.x + 16 * s, y + 34 * s + cs.y + 8 * s);
+        theme_.box(dl, ca, cb, active ? c.accent : c.surface, 1.0f);
+        dl->AddText(sf, 14 * s, ImVec2(ca.x + 8 * s, ca.y + 4 * s), Theme::u32(active ? c.accentText : c.textMuted), chipText.c_str());
+        y += iconS + gap + 4 * s;
+
+        // Vorschau: eigenes Bild oder die echte Startstellung
+        const float prevS = std::min(W, 320 * s);
+        const ImVec2 pv0(x0 + (W - prevS) * 0.5f, y);
+        if (const Image* img = images_.get(info->preview, 1024)) {
+            const float k = std::min(prevS / img->width, prevS / img->height);
+            dl->AddImage(img->id(), pv0, ImVec2(pv0.x + img->width * k, pv0.y + img->height * k));
+            y += img->height * k + gap;
+        } else if (sum.start) {
+            dl->AddRectFilled(ImVec2(pv0.x - 5 * s, pv0.y - 5 * s), ImVec2(pv0.x + prevS + 5 * s, pv0.y + prevS + 5 * s),
+                              Theme::u32(pluginColor(*info)));
+            drawMiniBoard(dl, *sum.start, pv0, prevS);
+            y += prevS + 8 * s;
+            dl->AddText(f, 13 * s, ImVec2(pv0.x, y), Theme::u32(c.textMuted), tr("Startstellung"));
+            y += 26 * s;
+        }
+
+        // Text: Beschreibung, Fehler, was es aendert (alles umgebrochen)
+        auto para = [&](const std::string& text, const ImVec4& col, float size, float indent = 0) {
+            const ImVec2 ts = f->CalcTextSizeA(size, FLT_MAX, W - indent, text.c_str());
+            dl->AddText(f, size, ImVec2(x0 + indent, y), Theme::u32(col), text.c_str(), nullptr, W - indent);
+            y += ts.y + 8 * s;
+        };
+        if (!info->displayDescription(english()).empty()) para(info->displayDescription(english()), c.text, 16 * s);
+        if (!sum.error.empty() || !info->error.empty()) para(info->error.empty() ? sum.error : info->error, c.qBlunder, 14.5f * s);
+        if (!sum.facts.empty()) {
+            y += 6 * s;
+            dl->AddText(sf, 16 * s, ImVec2(x0, y), Theme::u32(c.text), tr("Was es ändert"));
+            y += 28 * s;
+            for (const std::string& fact : sum.facts) {
+                Theme::glyphCentered(dl, theme_.body, 18 * s, ImVec2(x0 + 9 * s, y + 9 * s), Theme::u32(pluginColor(*info)), icon::checkPlain);
+                para(fact, c.text, 15 * s, 26 * s);
+            }
+        }
+        y += gap;
+
+        // Aktionen ueber die ganze Breite
+        ImGui::SetCursorScreenPos(ImVec2(x0, y));
+        ImGui::PushFont(theme_.strong, 0.0f);
+        if (!active) {
+            if (primaryButton((std::string(icon::add) + "  " + tr("Aktivieren")).c_str(), ImVec2(W, 48 * s))) {
+                settings_.plugins.push_back(info->id);
+                saveSettings();
+            }
+            y += 48 * s + 8 * s;
+        } else {
+            if (primaryButton((std::string(icon::start) + "  " + tr("Neue Partie damit")).c_str(), ImVec2(W, 48 * s))) {
+                startNewGame();
+                mode_ = Mode::Play;
+                playTab_ = 1;
+            }
+            y += 48 * s + 8 * s;
+            ImGui::SetCursorScreenPos(ImVec2(x0, y));
+            if (ImGui::Button((std::string(icon::close) + "  " + tr("Deaktivieren")).c_str(), ImVec2(W, 44 * s))) {
+                std::erase(settings_.plugins, info->id);
+                saveSettings();
+            }
+            y += 44 * s + 8 * s;
+        }
+        ImGui::PopFont();
+        pf.y = y;
+        pageEnd(pf);
+        return;
+    }
+
+    // --- Liste ---------------------------------------------------------------------------------
+    PageFrame pf = pageHeader(tr("Plugins"), tr("Regeln ändern: neue Figuren, andere Bretter, eigene Siegbedingungen. Bei Konflikten gewinnt das obere aktive Plugin."));
+    const float W = pf.W, x0 = pf.x0;
+    float y = pf.y;
+
+    std::vector<const plugins::PluginInfo*> available, activeList;
+    for (const std::string& id : settings_.plugins)
+        for (const auto& p : plugins_)
+            if (p.id == id) activeList.push_back(&p);
+    for (const auto& p : plugins_)
+        if (!contains(settings_.plugins, p.id)) available.push_back(&p);
+
+    const float rowH = 60 * s, iconS = 40 * s;
+    std::string moveId;
+    int moveBy = 0;      // -1 hoch, +1 runter
+    bool remove = false, add = false;
+    // Eine Zeile: Icon, Name; rechts Knoepfe. Antippen der Zeile oeffnet die Details.
+    auto row = [&](const plugins::PluginInfo& p, int rankNo, int buttons) {
+        const float btnW = buttons * (btn + 4 * s);
+        const ImVec2 a(x0, y), b(x0 + W, y + rowH);
+        ImGui::SetCursorScreenPos(a);
+        ImGui::PushID(p.id.c_str());
+        const bool tapped = ImGui::InvisibleButton("##row", ImVec2(W - btnW - 8 * s, rowH));
+        const bool held = ImGui::IsItemActive();
+        theme_.box(dl, a, b, held ? c.surfaceRaised : c.surface, 1.5f);
+        drawPluginIcon(dl, p, ImVec2(a.x + 10 * s, a.y + (rowH - iconS) * 0.5f), iconS);
+        if (rankNo > 0) {
+            const std::string n = std::to_string(rankNo);
+            const ImVec2 bc(a.x + 10 * s + iconS, a.y + (rowH - iconS) * 0.5f);
+            dl->AddCircleFilled(bc, 9 * s, Theme::u32(c.accent));
+            dl->AddCircle(bc, 9 * s, Theme::u32(c.ink), 0, 1.2f * s);
+            const ImVec2 ns = sf->CalcTextSizeA(12 * s, FLT_MAX, 0.0f, n.c_str());
+            dl->AddText(sf, 12 * s, ImVec2(bc.x - ns.x * 0.5f, bc.y - ns.y * 0.5f), Theme::u32(c.accentText), n.c_str());
+        }
+        const float tx = a.x + 10 * s + iconS + 14 * s, tw = b.x - btnW - 12 * s - tx;
+        dl->PushClipRect(ImVec2(tx, a.y), ImVec2(tx + tw, b.y), true);
+        const std::string name = p.displayName(english());
+        const ImVec2 ns = sf->CalcTextSizeA(16 * s, FLT_MAX, tw, name.c_str());
+        dl->AddText(sf, 16 * s, ImVec2(tx, a.y + (rowH - ns.y) * 0.5f), Theme::u32(p.error.empty() ? c.text : c.qBlunder), name.c_str(),
+                    nullptr, tw);
+        dl->PopClipRect();
+        if (tapped) {
+            pluginSel_ = p.id;
+            pluginDetailOpen_ = true;
+        }
+        // Knoepfe rechts
+        float bx = b.x - 8 * s - btnW + 4 * s;
+        const float by = a.y + (rowH - btn) * 0.5f;
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        if (buttons == 3) {
+            ImGui::SetCursorScreenPos(ImVec2(bx, by));
+            if (iconButton("##up", icon::up, tr("Nach oben (wichtiger)"), false, 0, rankNo > 1)) moveId = p.id, moveBy = -1;
+            bx += btn + 4 * s;
+            ImGui::SetCursorScreenPos(ImVec2(bx, by));
+            if (iconButton("##down", icon::down, tr("Nach unten"), false, 0, rankNo < static_cast<int>(activeList.size())))
+                moveId = p.id, moveBy = 1;
+            bx += btn + 4 * s;
+            ImGui::SetCursorScreenPos(ImVec2(bx, by));
+            if (iconButton("##off", icon::close, tr("Deaktivieren"))) moveId = p.id, remove = true;
+        } else {
+            ImGui::SetCursorScreenPos(ImVec2(bx, by));
+            if (iconButton("##on", icon::add, tr("Aktivieren"))) moveId = p.id, add = true;
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopID();
+        y += rowH + 8 * s;
+    };
+
+    dl->AddText(sf, 17 * s, ImVec2(x0, y), Theme::u32(c.text), tr("Aktiv – oben zuerst"));
+    y += 30 * s;
+    if (activeList.empty()) {
+        dl->AddText(f, 14.5f * s, ImVec2(x0, y), Theme::u32(c.textMuted), tr("Noch keins aktiv – unten mit + einschalten."), nullptr, W);
+        y += 30 * s;
+    }
+    for (size_t i = 0; i < activeList.size(); ++i) row(*activeList[i], static_cast<int>(i) + 1, 3);
+
+    ImGui::SetCursorScreenPos(ImVec2(x0, y + 4 * s));
+    ImGui::PushFont(theme_.strong, 0.0f);
+    const std::string startLabel = std::string(icon::start) + "  " +
+                                   (settings_.plugins.empty() ? tr("Neue Partie (normales Schach)") : tr("Neue Partie mit Plugins"));
+    if (primaryButton(startLabel.c_str(), ImVec2(W, 48 * s))) {
+        startNewGame();
+        mode_ = Mode::Play;
+        playTab_ = 1;
+    }
+    ImGui::PopFont();
+    y += 48 * s + 4 * s + 2 * gap;
+
+    dl->AddText(sf, 17 * s, ImVec2(x0, y), Theme::u32(c.text), tr("Verfügbar"));
+    ImGui::SetCursorScreenPos(ImVec2(x0 + W - btn, y - 8 * s));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    if (iconButton("##plreload2", icon::sync, tr("Plugins neu einlesen"))) {
+        reloadPlugins();
+        setStatus(std::to_string(plugins_.size()) + tr(" Plugins gefunden"));
+    }
+    ImGui::PopStyleColor();
+    y += 30 * s;
+    if (available.empty()) {
+        dl->AddText(f, 14.5f * s, ImVec2(x0, y), Theme::u32(c.textMuted), tr("Alle Plugins sind aktiv."));
+        y += 30 * s;
+    }
+    for (const auto* p : available) row(*p, 0, 1);
+    for (const auto& p : plugins_)
+        if (!p.error.empty()) {
+            const std::string e = p.displayName(english()) + ": " + p.error;
+            const ImVec2 ts = f->CalcTextSizeA(13.5f * s, FLT_MAX, W, e.c_str());
+            dl->AddText(f, 13.5f * s, ImVec2(x0, y), Theme::u32(c.qBlunder), e.c_str(), nullptr, W);
+            y += ts.y + 8 * s;
+        }
+
+    // Aenderungen erst nach dem Zeichnen anwenden (die Listen zeigen noch auf die alten Eintraege)
+    if (!moveId.empty()) {
+        std::vector<std::string>& order = settings_.plugins;
+        if (add) {
+            if (!contains(order, moveId)) order.push_back(moveId);
+        } else if (remove) {
+            std::erase(order, moveId);
+        } else if (moveBy != 0) {
+            const auto it = std::find(order.begin(), order.end(), moveId);
+            if (it != order.end()) {
+                const auto idx = it - order.begin();
+                const auto to = idx + moveBy;
+                if (to >= 0 && to < static_cast<long long>(order.size())) std::swap(order[static_cast<size_t>(idx)], order[static_cast<size_t>(to)]);
+            }
+        }
+        saveSettings();
+    }
+    pf.y = y;
+    pageEnd(pf);
 }
 
 }  // namespace chess::ui

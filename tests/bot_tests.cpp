@@ -283,6 +283,31 @@ TEST_CASE(human_bot_strength_shows_in_move_choice) {
                   << " / " << lossStrong << "\n";
 }
 
+TEST_CASE(weak_bot_gets_careless_when_winning) {
+    // Weit vorne: ein 1000er gibt oefter Material zurueck (Verlust >= 3 Bauern), ein 2400er kaum.
+    FakeEngine e;
+    e.lines = {{"e4", 700}, {"d4", 660}, {"Nf3", 620}, {"c4", 380}, {"g3", 300}, {"b3", 250}};
+    Game g;
+    auto careless = [&](int elo) {
+        BotProfile p = defaultBotProfile();
+        p.strength = elo;
+        Bot bot(p, 99);
+        int n = 0;
+        const int trials = 600;
+        for (int i = 0; i < trials; ++i) {
+            const auto c = bot.choose(g, e);
+            Position tmp = g.position();
+            const std::string san = toSan(tmp, c.move);
+            if (san == "c4" || san == "g3" || san == "b3") ++n;
+        }
+        return static_cast<double>(n) / trials;
+    };
+    const double weak = careless(1000), strong = careless(2400);
+    CHECK(weak > 0.10);
+    CHECK(strong < 0.04);
+    if (!(weak > 0.10 && strong < 0.04)) std::cerr << "  Material zurueck: 1000 -> " << weak << ", 2400 -> " << strong << "\n";
+}
+
 TEST_CASE(human_bot_elo_estimate) {
     BotProfile p = defaultBotProfile();
     p.strength = 1000;
