@@ -89,6 +89,7 @@ Hier werden Figuren und Startstellung festgelegt.
 | `rules.set_name(text)` | Name der Variante (oben in der Zugliste) |
 | `rules.standard_end_rules(false)` | Matt, Patt, 50 Züge und Wiederholung abschalten |
 | `rules.piece_ids()` | Liste aller Figuren-ids |
+| `rules.secret_pick{...}` | geheime Auswahl vor dem ersten Zug (siehe unten) |
 
 ### Figuren
 
@@ -105,6 +106,21 @@ rules.add_piece{
 
 Weitere Felder: `royal = true` (Schach und Matt beziehen sich auf diese Figur), `pawn_like = true`
 (Doppelschritt, en passant, Umwandlung), `castles = true`.
+
+Getarnte Figur: `looks_like = "pawn"` lässt die Figur auf dem Brett, in der Materialanzeige und in der Zugliste
+wie einen Bauern aussehen, solange ihr Zug auch ein Bauernzug sein könnte. Ein Zug, den ein Bauer nie machen
+könnte, wird mit ihrem echten Buchstaben notiert. Nur ihr Besitzer sieht eine kleine Markierung.
+
+### Geheime Auswahl
+
+```lua
+rules.secret_pick{ piece = "pawn", becomes = "geheime_dame", count = 2, text = "Tippe zwei Bauern an." }
+```
+
+Vor dem ersten Zug wählt jede Seite verdeckt `count` eigene Figuren `piece`, die zu `becomes` werden.
+Bots wählen zufällig; zu zweit am Brett wird das Gerät dazwischen weitergegeben; im WLAN wählt jeder auf
+seinem Gerät (oder im Browser). Tipps, Bedrohungspfeile und rote Zielfelder sind dann aus, weil sie die
+Tarnung verraten würden.
 
 Eigene Bilder für die Figur (PNG/JPG im Plugin-Ordner, am besten quadratisch mit transparentem Rand):
 
@@ -258,3 +274,4 @@ Verfügbar sind `string`, `table`, `math` und `utf8` aus der Lua-Standardbibliot
 | `koenigshuegel` | zusätzliche Siegbedingung |
 | `schlagzwang` | Züge filtern |
 | `atomschach` | Brett nach jedem Zug verändern |
+| `geheime_dame` | getarnte Figur (`looks_like`) und geheime Auswahl (`secret_pick`) |

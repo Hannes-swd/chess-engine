@@ -82,11 +82,6 @@ std::vector<std::string> sanLine(const Position& start, const std::vector<Move>&
 
 const char* colorName(Color c) { return c == Color::White ? "Weiß" : "Schwarz"; }
 
-// Satzende: kein zusaetzlicher Punkt nach "…"
-std::string endSentence(const std::string& s) {
-    if (s.size() >= 3 && s.compare(s.size() - 3, 3, "\xE2\x80\xA6") == 0) return s;
-    return s + ".";
-}
 
 std::string pawns(int cp) {
     char buf[32];
@@ -163,6 +158,46 @@ std::string pawnsEn(int cp) {
     return buf;
 }
 
+// Ein Zug in Worten statt Notation: "Der Läufer schlägt einen Springer auf c3." / "The bishop goes to a3."
+std::string moveInWords(const Position& pos, const Move& m, bool en) {
+    const auto legal = pos.legalMoves();
+    if (!m.valid() || std::find(legal.begin(), legal.end(), m) == legal.end()) return {};
+    const Piece& p = pos.at(m.from);
+    if (p.empty()) return {};
+    const PieceRegistry& reg = pos.registry();
+    const PieceType& t = reg.get(p.type);
+    const std::string sq = std::string(1, char('a' + pos.fileOf(m.to))) + std::to_string(pos.rankOf(m.to) + 1);
+    std::string out;
+    if (m.flags & FlagCastle) {
+        out = en ? "The king castles" : "Der König rochiert";
+    } else if (const PieceType* cap = capturedBy(pos, m)) {
+        out = en ? pieceSubjectEn(t) + " captures " + pieceObjectEn(*cap) + " on " + sq
+                 : pieceNominative(t) + " schlägt " + pieceAccusative(*cap) + " auf " + sq;
+    } else {
+        out = en ? pieceSubjectEn(t) + " goes to " + sq : pieceNominative(t) + " zieht nach " + sq;
+    }
+    if (m.promotion != NoPieceType) out += en ? " and promotes" : " und wird umgewandelt";
+    Position after = pos;
+    after.makeMove(m);
+    if (after.inCheck(after.sideToMove()))
+        out += after.legalMoves().empty() ? (en ? " – checkmate" : " – schachmatt") : (en ? " with check" : " mit Schach");
+    return out + ".";
+}
+
+// Bewertung in Worten aus Sicht von `who` ("steht Weiß klar besser")
+std::string standingInWords(const Score& s, const std::string& who, bool en) {
+    if (s.mate) {
+        if (s.winning) return en ? who + " has a forced mate" : who + " hat ein erzwungenes Matt";
+        return en ? who + " gets mated" : who + " wird mattgesetzt";
+    }
+    const int v = s.value;
+    if (v >= 300) return en ? who + " is clearly better" : "steht " + who + " klar besser";
+    if (v >= 120) return en ? who + " is a bit better" : "steht " + who + " etwas besser";
+    if (v > -120) return en ? "the position is about equal" : "ist die Stellung etwa ausgeglichen";
+    if (v > -300) return en ? who + " is a bit worse" : "steht " + who + " etwas schlechter";
+    return en ? who + " is clearly worse" : "steht " + who + " klar schlechter";
+}
+
 // Ueberschrift und Erklaerung in einer Sprache (en = Englisch)
 void explainIn(MoveReview& r, const Position& before, const Position& after, const MoveReview* prev, bool en,
                std::string& headline, std::string& explanation) {
@@ -188,8 +223,9 @@ void explainIn(MoveReview& r, const Position& before, const Position& after, con
     }
 
     std::string text;
-    const std::string bestLine = lineText(before, r.bestLine, 6);
-    const std::string threat = lineText(after, r.threatLine, 5);
+    // Zuege in Worten statt langer Notations-Ketten (die stehen weiter im PGN-Kommentar und als Variante)
+    const std::string bestWords = r.bestLine.empty() ? std::string() : moveInWords(before, r.bestLine.front(), en);
+    const std::string threatWords = r.threatLine.empty() ? std::string() : moveInWords(after, r.threatLine.front(), en);
 
     switch (r.quality) {
         case MoveQuality::Brilliant: {
@@ -199,7 +235,7 @@ void explainIn(MoveReview& r, const Position& before, const Position& after, con
                             " can take it, but is not better afterwards – the sacrifice is calculated."
                       : me + " opfert " + what + ". " + opp +
                             " kann zugreifen, steht danach aber nicht besser – das Opfer ist durchgerechnet.";
-            if (!threat.empty()) text += L(" Die Idee: ", " The idea: ") + endSentence(threat);
+            if (!threatWords.empty()) text += L(" Die beste Antwort darauf: ", " The best reply: ") + threatWords;
             break;
         }
         case MoveQuality::Great: {
@@ -208,7 +244,7 @@ void explainIn(MoveReview& r, const Position& before, const Position& after, con
                             " pawns worse."
                       : "Nur dieser Zug hält die Stellung. Der nächstbeste Zug wäre um " + amount(gap) +
                             " Bauerneinheiten schlechter.";
-            if (!threat.empty()) text += L(" Weiter geht es mit ", " It continues with ") + endSentence(threat);
+            if (!threatWords.empty()) text += L(" Die beste Antwort darauf: ", " The best reply: ") + threatWords;
             break;
         }
         case MoveQuality::Best:
@@ -238,14 +274,14 @@ void explainIn(MoveReview& r, const Position& before, const Position& after, con
                 const std::string n = std::to_string(std::max(1, r.playedScore.value));
                 text = en ? "Now " + opp + " can mate in " + n + (n == "1" ? " move" : " moves")
                           : "Danach kann " + opp + " in " + n + " Zügen mattsetzen";
-                text += threat.empty() ? std::string(".") : ": " + endSentence(threat);
+                text += threatWords.empty() ? std::string(".") : ". " + threatWords;
             } else {
                 const int lossAlongThreat =
                     materialBalance(after, r.mover) - worstBalanceAlong(after, r.threatLine, r.mover, 3);
                 const PieceType* cap = r.threatLine.empty() ? nullptr : capturedBy(after, r.threatLine.front());
                 if (cap && lossAlongThreat >= 100 && !r.threatLineSan.empty()) {
-                    text = en ? opp + " then wins " + object(*cap) + " with " + r.threatLineSan.front() + "."
-                              : opp + " gewinnt danach " + object(*cap) + " mit " + r.threatLineSan.front() + ".";
+                    text = en ? opp + " then wins " + object(*cap) + " (blue arrow): " + threatWords
+                              : opp + " gewinnt danach " + object(*cap) + " (blauer Pfeil): " + threatWords;
                 } else {
                     // Steht eine eigene Figur danach ungedeckt?
                     for (Square s = 0; s < after.squareCount() && text.empty(); ++s) {
@@ -269,9 +305,9 @@ void explainIn(MoveReview& r, const Position& before, const Position& after, con
                                       me.c_str(), r.winBefore, r.winAfter);
                     text = buf;
                 }
-                if (!threat.empty() && text.find(threat) == std::string::npos)
-                    text += (en ? " " + opp + "'s best reply: " : " Die beste Antwort von " + opp + ": ") +
-                            endSentence(threat);
+                if (!threatWords.empty() && text.find(threatWords) == std::string::npos)
+                    text += (en ? " " + opp + "'s best reply (blue arrow): " : " Die beste Antwort von " + opp + " (blauer Pfeil): ") +
+                            threatWords;
             }
             if (r.quality == MoveQuality::Miss && prev) {
                 std::string chance;
@@ -291,9 +327,11 @@ void explainIn(MoveReview& r, const Position& before, const Position& after, con
                                            : "Mit " + r.bestSan + " hättest du " + chance + ". ") +
                            text;
             }
-            if (!r.bestSan.empty())
-                text += L(" Besser war ", " Better was ") + r.bestSan + " (" + r.bestScore.toString() + ")" +
-                        (bestLine.empty() ? std::string(".") : ": " + endSentence(bestLine));
+            if (!r.bestSan.empty()) {
+                text += L(" Besser war ", " Better was ") + r.bestSan + L(" (grüner Pfeil)", " (green arrow)");
+                text += bestWords.empty() ? std::string(".") : ": " + bestWords;
+                text += (en ? " Then " : " Dann ") + standingInWords(r.bestScore, me, en) + ".";
+            }
             break;
         }
     }
@@ -310,11 +348,45 @@ void explain(MoveReview& r, const Position& before, const Position& after, const
 // Analyse
 // ===========================================================================
 
+namespace {
+// Stellung so, wie `viewer` sie sieht: getarnte Figuren des Gegners werden zu dem, wonach sie aussehen
+Position maskedFor(const Position& p, Color viewer) {
+    Position m = p;
+    const PieceRegistry& reg = m.registry();
+    for (Square sq = 0; sq < m.squareCount(); ++sq) {
+        const Piece pc = m.at(sq);
+        if (pc.empty() || pc.color == viewer || reg.get(pc.type).looksLike.empty()) continue;
+        if (const auto t = reg.findById(reg.get(pc.type).looksLike)) m.place(sq, Piece{*t, pc.color}, false);
+    }
+    return m;
+}
+
+// Bewertung aus Sicht der Seite am Zug; ohne Suche (keine Zuege mehr): matt oder patt
+Score sideToMoveScore(const std::optional<SearchResult>& e, const Position& p) {
+    if (e && !e->lines.empty()) return e->lines.front().score;
+    if (p.legalMoves().empty() && p.inCheck(p.sideToMove())) return Score::mateIn(0, false);
+    return Score{};
+}
+}  // namespace
+
 GameAnalysis analyseGame(const Game& game, Engine& engine, const SearchLimits& limits,
-                         const QualityThresholds& th, const AnalysisProgress& progress) {
+                         const QualityThresholds& th, const AnalysisProgress& progress, bool fromMoverView) {
     GameAnalysis out;
     out.engineName = engine.name();
     const int n = game.ply();
+    // Sichtweise je Zug: vorher/nachher so, wie der Ziehende es sehen konnte (sonst die echten Stellungen)
+    bool anyDisguise = false;
+    for (const PieceType& t : game.position().registry().all()) anyDisguise = anyDisguise || !t.looksLike.empty();
+    const bool view = fromMoverView && anyDisguise;
+    std::vector<Position> viewBefore, viewAfter;
+    for (int i = 0; i < n && view; ++i) {
+        const Color mover = game.positionAt(i).sideToMove();
+        viewBefore.push_back(maskedFor(game.positionAt(i), mover));
+        viewAfter.push_back(maskedFor(game.positionAt(i + 1), mover));
+    }
+    auto beforeOf = [&](int i) -> const Position& { return view ? viewBefore[static_cast<size_t>(i)] : game.positionAt(i); };
+    auto afterOf = [&](int i) -> const Position& { return view ? viewAfter[static_cast<size_t>(i)] : game.positionAt(i + 1); };
+    std::vector<std::optional<SearchResult>> afterEvals(static_cast<size_t>(view ? n : 0));
 
     for (int i = 0; i <= n; ++i)
         if (!engine.supportsPosition(game.positionAt(i))) {
@@ -323,27 +395,47 @@ GameAnalysis analyseGame(const Game& game, Engine& engine, const SearchLimits& l
         }
     engine.configureStrength(20, 0);  // ein Bot hat die Engine evtl. geschwaecht
 
-    // 1) Jede Stellung mit den zwei besten Zuegen bewerten
+    // 1) Jede Stellung mit dem besten Zug bewerten. Den zweitbesten Zug (MultiPV 2, ca. dreimal so
+    //    teuer) braucht nur "Sehr gut" – der wird in 2b) gezielt fuer die passenden Zuege nachgerechnet.
     std::vector<std::optional<SearchResult>> evals(static_cast<size_t>(n + 1));
-    for (int i = 0; i <= n; ++i) {
-        const Position& p = game.positionAt(i);
+    const int searches = view ? 2 * n + 1 : n + 1;
+    const int estTotal = searches + (n + 3) / 4;  // grobe Schaetzung fuer den Fortschrittsbalken
+    int doneSearches = 0;
+    auto evaluate = [&](const Position& p, std::optional<SearchResult>& into) {
         if (!p.legalMoves().empty()) {
             SearchLimits lim = limits;
-            lim.multiPv = 2;
+            lim.multiPv = 1;
             lim.rootMoves.clear();
             SearchResult r = engine.search(p, lim);
             if (!r.ok) {
                 out.error = r.error.empty() ? "Engine-Fehler" : r.error;
-                return out;
+                return false;
             }
-            evals[static_cast<size_t>(i)] = std::move(r);
+            into = std::move(r);
         }
-        if (progress) progress(i + 1, n + 1);
+        if (progress) progress(++doneSearches, estTotal);
         if (limits.stop && limits.stop->load()) {
             out.error = "Analyse abgebrochen";
-            return out;
+            return false;
         }
+        return true;
+    };
+    for (int i = 0; i <= n; ++i) {
+        // Letzte Stellung: so, wie die Seite am Zug sie sieht
+        const Position& p = i < n ? beforeOf(i) : view ? maskedFor(game.positionAt(n), game.positionAt(n).sideToMove())
+                                                       : game.positionAt(n);
+        if (!evaluate(p, evals[static_cast<size_t>(i)])) return out;
+        if (view && i < n && !evaluate(afterOf(i), afterEvals[static_cast<size_t>(i)])) return out;
     }
+    // Bewertung nach Zug i aus Sicht des Ziehenden (Gegner am Zug -> umdrehen)
+    auto playedScoreOf = [&](int i) {
+        if (view) return sideToMoveScore(afterEvals[static_cast<size_t>(i)], afterOf(i)).negated();
+        const Score s = sideToMoveScore(evals[static_cast<size_t>(i + 1)], game.positionAt(i + 1));
+        return s.negated();
+    };
+    auto nextEval = [&](int i) -> const std::optional<SearchResult>& {
+        return view ? afterEvals[static_cast<size_t>(i)] : evals[static_cast<size_t>(i + 1)];
+    };
 
     // 2) Bewertungskurve aus Sicht von Weiss
     out.whiteEvals.resize(static_cast<size_t>(n + 1));
@@ -359,10 +451,60 @@ GameAnalysis analyseGame(const Game& game, Engine& engine, const SearchLimits& l
         out.whiteEvals[static_cast<size_t>(k)] = stm == Color::White ? s : s.negated();
     }
 
+    // 2b) Zweitbester Zug nur dort, wo er die Einstufung aendern kann: der beste Zug wurde gespielt,
+    //     die Partie ist offen und es ist kein Opfer (dann waere es "Brillant"). Gleiche Tiefe wie
+    //     oben, der Hash ist noch warm – das Ergebnis ist dasselbe wie mit MultiPV 2 ueberall.
+    std::vector<std::optional<Score>> second(static_cast<size_t>(n + 1));
+    {
+        std::vector<int> need;
+        for (int i = 0; i < n; ++i) {
+            const auto& e = evals[static_cast<size_t>(i)];
+            const Position& before = beforeOf(i);
+            if (!e || e->lines.empty() || before.legalMoves().size() < 2) continue;
+            const Move played = game.moves()[static_cast<size_t>(i)];
+            const Move best = e->bestMove.valid() ? e->bestMove : e->lines.front().move;
+            const Score bestScore = e->lines.front().score;
+            const Score playedScore = playedScoreOf(i);
+            const int cpLoss = std::max(0, bestScore.clamped(th.clamp) - playedScore.clamped(th.clamp));
+            const bool isBest = played == best || cpLoss <= th.bestTolerance;
+            if (!isBest || winChance(bestScore) >= 90.0 || winChance(playedScore) < 40.0) continue;
+            std::vector<Move> threat;
+            if (const auto& next = nextEval(i); next && !next->lines.empty())
+                threat = next->lines.front().pv.empty() ? std::vector<Move>{next->lines.front().move}
+                                                        : next->lines.front().pv;
+            if (detectSacrifice(before, played, threat, th.sacrifice)) continue;
+            need.push_back(i);
+        }
+        const int total = searches + static_cast<int>(need.size());
+        for (size_t k = 0; k < need.size(); ++k) {
+            const int i = need[k];
+            // Zweitbester Zug = beste Suche ohne den besten Zug (so rechnet MultiPV 2 intern auch)
+            const Position& p = beforeOf(i);
+            const auto& e = evals[static_cast<size_t>(i)];
+            const Move best = e->bestMove.valid() ? e->bestMove : e->lines.front().move;
+            SearchLimits lim = limits;
+            lim.multiPv = 1;
+            lim.rootMoves = p.legalMoves();
+            std::erase(lim.rootMoves, best);
+            const SearchResult r = engine.search(p, lim);
+            if (!r.ok) {
+                out.error = r.error.empty() ? "Engine-Fehler" : r.error;
+                return out;
+            }
+            if (!r.lines.empty()) second[static_cast<size_t>(i)] = r.lines.front().score;
+            if (progress) progress(searches + 1 + static_cast<int>(k), total);
+            if (limits.stop && limits.stop->load()) {
+                out.error = "Analyse abgebrochen";
+                return out;
+            }
+        }
+        if (progress) progress(total, total);
+    }
+
     // 3) Jeden Zug einstufen und erklaeren
     for (int i = 0; i < n; ++i) {
-        const Position& before = game.positionAt(i);
-        const Position& after = game.positionAt(i + 1);
+        const Position& before = beforeOf(i);  // so, wie der Ziehende es sehen konnte
+        const Position& after = afterOf(i);
         MoveReview r;
         r.ply = i;
         r.mover = before.sideToMove();
@@ -374,14 +516,13 @@ GameAnalysis analyseGame(const Game& game, Engine& engine, const SearchLimits& l
             r.best = e->bestMove.valid() ? e->bestMove : e->lines.front().move;
             r.bestScore = e->lines.front().score;
             r.bestLine = e->lines.front().pv.empty() ? std::vector<Move>{r.best} : e->lines.front().pv;
-            if (e->lines.size() > 1) r.secondScore = e->lines[1].score;
+            r.secondScore = second[static_cast<size_t>(i)];
             Position tmp = before;
             if (r.best.valid()) r.bestSan = toSan(tmp, r.best);
             r.bestLineSan = sanLine(before, r.bestLine);
         }
-        const Score white = out.whiteEvals[static_cast<size_t>(i + 1)];
-        r.playedScore = r.mover == Color::White ? white : white.negated();
-        if (const auto& next = evals[static_cast<size_t>(i + 1)]; next && !next->lines.empty()) {
+        r.playedScore = playedScoreOf(i);
+        if (const auto& next = nextEval(i); next && !next->lines.empty()) {
             r.threatLine = next->lines.front().pv.empty() ? std::vector<Move>{next->lines.front().move}
                                                           : next->lines.front().pv;
             r.threatLineSan = sanLine(after, r.threatLine);

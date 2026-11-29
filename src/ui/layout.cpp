@@ -332,15 +332,27 @@ void GuiApp::drawNav(float width) {
         const Icon* glyph;
         const char* label;
     };
-    const Item items[] = {
-        {Mode::Home, &icon::home, tr("Start")},     {Mode::Play, &icon::play, tr("Spielen")},         {Mode::Analysis, &icon::analysis, tr("Analyse")},
-        {Mode::Training, &icon::training, tr("Training")}, {Mode::Bots, &icon::bot, tr("Bots")},
-        {Mode::Games, &icon::games, tr("Partien")},       {Mode::Stats, &icon::stats, tr("Statistik")},
-        {Mode::Plugins, &icon::plugin, tr("Plugins")},    {Mode::Settings, &icon::settings, tr("Einstellungen")},
-    };
+    // Oben die drei Wege zum Spielen und Lernen, darunter der Rest
+    std::vector<Item> items = {{Mode::Home, &icon::home, tr("Start")},
+                               {Mode::Bots, &icon::bot, tr("Gegen Bots")},
+                               {Mode::Practice, &icon::bolt, tr("Üben")}};
+    if (gameInProgress()) items.push_back({Mode::Play, &icon::play, tr("Laufende Partie")});
+    for (const Item& it : std::initializer_list<Item>{{Mode::Analysis, &icon::analysis, tr("Analyse")},
+                                                     {Mode::Games, &icon::games, tr("Partien")},
+                                                     {Mode::Stats, &icon::stats, tr("Statistik")},
+                                                     {Mode::Plugins, &icon::plugin, tr("Mods")},
+                                                     {Mode::Settings, &icon::settings, tr("Einstellungen")}})
+        items.push_back(it);
     ImGui::SetCursorPos(ImVec2(0, 12 * s));
     for (const Item& it : items)
-        if (navItem(*it.glyph, it.label, mode_ == it.mode, width)) mode_ = it.mode;
+        if (navItem(*it.glyph, it.label, mode_ == it.mode || (it.mode == Mode::Practice && mode_ == Mode::Training), width)) {
+            if (it.mode == Mode::Practice && (mode_ == Mode::Practice || mode_ == Mode::Training)) {  // nochmal: zur Uebersicht
+                practice_.kind = PracticeKind::None;
+                drill_.reset();
+                practiceCat_ = -1;
+            }
+            mode_ = it.mode;
+        }
 
     // Unten: Design, Zen, Ein-/Ausklappen
     // Drei Eintraege plus Abstand zum unteren Rand; dieselbe Hoehe wie navItem, sonst wird abgeschnitten
@@ -379,8 +391,12 @@ void GuiApp::drawRightPanel() {
             panelTraining();
             break;
         case Mode::Plugins:
-            panelHeader(icon::plugin, tr("Plugins"));
+            panelHeader(icon::plugin, tr("Mods"));
             panelPlugins();
+            break;
+        case Mode::Practice:
+            if (!narrow_) panelHeader(icon::bolt, tr("Üben"));
+            panelPractice();
             break;
         default: break;  // die uebrigen Bereiche sind ganze Seiten (pages.cpp)
     }
@@ -397,13 +413,13 @@ void GuiApp::panelPlay() {
         // Handy, laufende Partie: kein Reiter-Balken (kostet Platz fuer die Zuege), nur ein kleiner Knopf
         const float btnW = ImGui::CalcTextSize((std::string(icon::add) + "  " + tr("Neue Partie")).c_str()).x + 24 * s;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - btnW);
-        if (ImGui::Button((std::string(icon::add) + "  " + tr("Neue Partie")).c_str(), ImVec2(btnW, 34 * s))) playTab_ = 0;
+        if (ImGui::Button((std::string(icon::add) + "  " + tr("Neue Partie")).c_str(), ImVec2(btnW, 34 * s))) newGameChoice();
         playMoves();
         return;
     }
     const float w = ImGui::GetContentRegionAvail().x / 2;
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, ImGui::GetStyle().ItemSpacing.y));
-    if (iconTab(icon::add, tr("Neue Partie"), playTab_ == 0, w)) playTab_ = 0;
+    if (iconTab(icon::add, tr("Neue Partie"), playTab_ == 0, w)) newGameChoice();
     ImGui::SameLine();
     if (iconTab(icon::history, tr("Partie"), playTab_ == 1, w)) playTab_ = 1;
     ImGui::PopStyleVar();
@@ -530,7 +546,7 @@ bool GuiApp::botRow(const char* id, const BotProfile* p, bool selected, bool sho
     const float textW = w - x0off - eloW - pad;
 
     const std::string name = p ? p->displayName(english()) : tr("Zu zweit am Brett");
-    const std::string desc = p ? p->displayDescription(english()) : tr("Zwei Spieler am selben Rechner. Wird nicht gewertet.");
+    const std::string desc = p ? p->displayDescription(english()) : tr("Am selben Gerät oder im WLAN. Wird nicht gewertet.");
     ImFont* sf = theme_.strong ? theme_.strong : ImGui::GetFont();
     ImFont* f = ImGui::GetFont();
     const float fs = ImGui::GetFontSize();
@@ -675,9 +691,10 @@ void GuiApp::playSetup() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Gegner wechseln"));
     ImGui::SetNextWindowSize(ImVec2(panelW + 16 * s, 0));
     if (ImGui::BeginPopup("##pickopp")) {
-        if (botRow("##pickhot", nullptr, hotseat, false)) {
-            selectedProfile_ = -1;
+        if (botRow("##pickhot", nullptr, hotseat, false)) {  // zu zweit: erst fragen – am Geraet oder im WLAN?
             ImGui::CloseCurrentPopup();
+            mode_ = Mode::Lan;
+            lanView_ = 0;
         }
         for (size_t i = 0; i < profiles_.size(); ++i) {
             const std::string id = "##pick" + std::to_string(i);
@@ -721,12 +738,56 @@ void GuiApp::playSetup() {
     }
     ImGui::EndDisabled();
 
+    // --- Vorgabe: der Staerkere spielt ohne eine Figur --------------------------------
+    if (!hotseat && settings_.plugins.empty()) {
+        sectionTitle(tr("Vorgabe"));
+        // Kacheln mit der Figur, die fehlt (Text passt am Handy nicht in fuenf Kacheln)
+        const char* oddsNames[5] = {tr("keine"), tr("Bauer"), tr("Springer"), tr("Turm"), tr("Dame")};
+        const char* oddsIds[5] = {"", "pawn", "knight", "rook", "queen"};
+        const auto reg = PieceRegistry::standard();
+        const float w5 = (ImGui::GetContentRegionAvail().x - 4 * spX) / 5, bh = 46 * s;
+        for (int i = 0; i < 5; ++i) {
+            if (i) ImGui::SameLine();
+            const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##odds", ImVec2(w5, bh))) oddsChoice_ = i;
+            const bool hovered = ImGui::IsItemHovered();
+            ImGui::PopID();
+            if (hovered) ImGui::SetTooltip("%s", oddsNames[i]);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const bool sel = oddsChoice_ == i;
+            theme_.box(dl, p0, ImVec2(p0.x + w5, p0.y + bh), sel ? c.accent : hovered ? c.surfaceRaised : c.surface, sel ? 1.5f : 1.0f);
+            const ImVec2 ctr(p0.x + w5 * 0.5f, p0.y + bh * 0.5f);
+            if (i == 0) {
+                ImFont* sf = theme_.strong ? theme_.strong : ImGui::GetFont();
+                const ImVec2 ts = sf->CalcTextSizeA(20 * s, FLT_MAX, 0.0f, "–");
+                dl->AddText(sf, 20 * s, ImVec2(ctr.x - ts.x * 0.5f, ctr.y - ts.y * 0.5f), Theme::u32(sel ? c.accentText : c.text), "–");
+            } else {
+                BoardView::drawPiece(dl, theme_, reg->get(*reg->findById(oddsIds[i])),
+                                     oddsBotGives_ ? Color::Black : Color::White, ctr, 40 * s);
+            }
+        }
+        if (oddsChoice_ > 0) ImGui::TextColored(c.textMuted, "%s: %s", tr("Vorgabe"), oddsNames[oddsChoice_]);
+        if (oddsChoice_ > 0) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+            const std::string who = std::string(icon::sync) + "  " + (oddsBotGives_ ? tr("Der Bot spielt ohne diese Figur") : tr("Du spielst ohne diese Figur"));
+            if (ImGui::Button(who.c_str())) oddsBotGives_ = !oddsBotGives_;
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Umschalten: wer die Figur abgibt. Partien mit Vorgabe werden nicht gewertet."));
+        }
+    }
+
     // --- Start ---------------------------------------------------------------------
     ImGui::Dummy(ImVec2(0, 10 * s));
     ImGui::PushFont(theme_.strong, 19.0f);
     if (primaryButton(withIcon(icon::start, tr("Partie starten")).c_str(), ImVec2(-FLT_MIN, 54 * s))) {
-        startNewGame();
-        playTab_ = 1;
+        if (hotseat) {  // zu zweit: erst fragen – am Geraet oder im WLAN?
+            mode_ = Mode::Lan;
+            lanView_ = 0;
+        } else {
+            startNewGame();
+            playTab_ = 1;
+        }
     }
     ImGui::PopFont();
 
@@ -772,9 +833,22 @@ void GuiApp::playMoves() {
     const float spacingY = ImGui::GetStyle().ItemSpacing.y;
     const float controlsH = 2 * (iconH + spacingY) + (bot_ && !narrow_ ? ImGui::GetTextLineHeightWithSpacing() + 8 * s : 0) + 10 * s;
     ImGui::BeginChild("##moves", ImVec2(0, ImGui::GetContentRegionAvail().y - controlsH), ImGuiChildFlags_None);
+    if (lanActive()) lanGamePanel();
+    if (pick_.active) secretPickPanel();
     // Eroeffnung bzw. Variante ueber der Zugliste (bei Plugins schon vor dem ersten Zug)
     {
-        std::string head = pluginGame_ ? game_.variant().name : std::string();
+        // Endspiel-Uebung: Ziel und Tipp ueber der Zugliste
+        if (endgameLesson_ >= 0 && endgameGen_ == generation_) {
+            const EndgameLesson& l = endgameLessons()[static_cast<size_t>(endgameLesson_)];
+            ImGui::PushFont(theme_.strong, 16.0f);
+            ImGui::TextColored(c.accent, "%s  %s – %s", static_cast<const char*>(icon::school), tr(l.name),
+                               l.goalWin ? tr("gewinnen") : tr("Remis halten"));
+            ImGui::PopFont();
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextColored(c.textMuted, "%s", tr(l.hint));
+            ImGui::PopTextWrapPos();
+        }
+        std::string head = pluginGame_ ? game_.variant().name : oddsGame_ ? std::string(tr("Partie mit Vorgabe")) : std::string();
         if (!pluginGame_ && !fenGame_ && n > 0)
             if (const OpeningMatch m = identifyOpening(game_.sanMoves()); m.opening) head = m.opening->displayName(english());
         if (!head.empty()) {
@@ -785,7 +859,7 @@ void GuiApp::playMoves() {
             ImGui::PopFont();
         }
     }
-    if (n == 0) {
+    if (n == 0 && !pick_.active) {
         ImGui::Dummy(ImVec2(0, 10 * s));
         ImGui::PushTextWrapPos(0);
         const char* first = game_.startPosition().fullmoveNumber() > 1

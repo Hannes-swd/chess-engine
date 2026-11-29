@@ -23,6 +23,14 @@ struct Variant {
     RuleHooks hooks;
     // Matt, Patt, 50 Zuege, dreifache Wiederholung, ungenuegendes Material.
     bool standardEndRules = true;
+    // Geheime Auswahl vor dem ersten Zug: jede Seite waehlt `count` eigene Figuren `piece`,
+    // die (unsichtbar fuer den Gegner) zu `becomes` werden. Leer = keine Auswahl.
+    struct SecretPick {
+        std::string piece, becomes;
+        int count = 0;
+        std::string text;  // Erklaerung fuer den Spieler
+    };
+    SecretPick secretPick;
 };
 
 Variant standardVariant();
@@ -37,6 +45,8 @@ public:
 
     // Startet die Partie neu (FEN laden, onSetup-Hooks ausfuehren).
     void reset();
+    // Nur vor dem ersten Zug: Startstellung ersetzen (geheime Auswahl). false, wenn schon gezogen wurde.
+    bool replaceStart(const Position& pos);
 
     const Position& position() const { return current_; }
     const Position& startPosition() const { return start_; }

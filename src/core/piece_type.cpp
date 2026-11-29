@@ -120,3 +120,14 @@ std::shared_ptr<PieceRegistry> PieceRegistry::standard() {
 }
 
 }  // namespace chess
+
+namespace chess {
+
+const PieceType& PieceRegistry::shown(PieceTypeId id) const {
+    const PieceType& t = get(id);
+    if (t.looksLike.empty()) return t;
+    if (auto other = findById(t.looksLike); other && *other != id) return get(*other);
+    return t;
+}
+
+}  // namespace chess

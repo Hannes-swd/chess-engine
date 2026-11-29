@@ -1,0 +1,10 @@
+{
+  "name": "Königsrennen",
+  "description": "Keine Bauern, alle Figuren auf den ersten beiden Reihen. Wer seinen König zuerst auf die 8. Reihe bringt, gewinnt. Schach geben ist verboten.",
+  "name_en": "Racing Kings",
+  "description_en": "No pawns, all pieces on the first two ranks. The first king to reach the 8th rank wins. Giving check is not allowed.",
+  "color": "#B5673A",
+  "author": "ChessEngine",
+  "version": "1.0",
+  "priority": 5
+}

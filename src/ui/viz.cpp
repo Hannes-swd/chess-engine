@@ -45,7 +45,7 @@ int materialBalance(const Position& pos) {
     for (Square sq = 0; sq < pos.squareCount(); ++sq) {
         const Piece& pc = pos.at(sq);
         if (pc.empty()) continue;
-        const PieceType& t = pos.registry().get(pc.type);
+        const PieceType& t = pos.registry().shown(pc.type);
         if (t.royal) continue;
         sum += pc.color == Color::White ? t.value : -t.value;
     }
@@ -57,7 +57,7 @@ int nonPawnMaterial(const Position& pos) {
     for (Square sq = 0; sq < pos.squareCount(); ++sq) {
         const Piece& pc = pos.at(sq);
         if (pc.empty()) continue;
-        const PieceType& t = pos.registry().get(pc.type);
+        const PieceType& t = pos.registry().shown(pc.type);
         if (!t.royal && !t.pawnLike) sum += t.value;
     }
     return sum;

@@ -144,6 +144,8 @@ fs::path trainingFile() { return userDir("Partien").parent_path() / "training.js
 
 fs::path resumeFile() { return userDir("Partien").parent_path() / "fortsetzen.json"; }
 
+fs::path lanFile() { return userDir("Partien").parent_path() / "wlan.json"; }
+
 fs::path settingsFile() { return userDir("Partien").parent_path() / "einstellungen.json"; }
 
 fs::path profileFile() { return userDir("Partien").parent_path() / "profil.json"; }

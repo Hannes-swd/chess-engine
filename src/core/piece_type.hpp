@@ -45,6 +45,10 @@ struct PieceType {
     // Optionale Bilder (Dateipfade, z. B. aus einem Plugin). Leer = Symbol bzw. Scheibe mit Buchstabe.
     std::string imageWhite;
     std::string imageBlack;
+
+    // Tarnung: die Figur sieht aus wie diese andere Figur (id, z. B. "pawn") – auf dem Brett, in der
+    // Materialanzeige und in der Zugliste, solange ihr Zug auch zur Tarnfigur passt. Leer = keine Tarnung.
+    std::string looksLike;
 };
 
 class PieceRegistry {
@@ -53,6 +57,8 @@ public:
     PieceTypeId add(PieceType type);
 
     const PieceType& get(PieceTypeId id) const { return types_[static_cast<size_t>(id)]; }
+    // So, wie die Figur fuer die Spieler aussieht (Tarnung beruecksichtigt)
+    const PieceType& shown(PieceTypeId id) const;
     PieceType& edit(PieceTypeId id) { return types_[static_cast<size_t>(id)]; }
 
     std::optional<PieceTypeId> findById(const std::string& id) const;

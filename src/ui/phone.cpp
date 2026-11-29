@@ -26,7 +26,7 @@ namespace chess::ui {
 namespace {
 
 bool inMore(Mode m) {
-    return m == Mode::Bots || m == Mode::Games || m == Mode::Stats || m == Mode::Plugins || m == Mode::Settings;
+    return m == Mode::Games || m == Mode::Stats || m == Mode::Plugins || m == Mode::Settings;
 }
 
 }  // namespace
@@ -35,20 +35,79 @@ bool inMore(Mode m) {
 // Wischen zum Scrollen (Touch hat kein Mausrad)
 // ===========================================================================
 
+// Wie bei nativen Apps: der Inhalt klebt am Finger, und nach dem Loslassen gleitet er mit
+// dem letzten Tempo weiter und bremst sanft ab. Ein Tippen waehrend des Gleitens haelt ihn an.
 void GuiApp::touchScroll() {
     if (!narrow_) return;
     ImGuiIO& io = ImGui::GetIO();
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        touchScrollY_ = 0;
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    const unsigned id = win->ID;
+    TouchScroll& st = touchScrolls_[id];
+    const float s = theme_.scale;
+    const float dt = std::clamp(io.DeltaTime, 1.0f / 240.0f, 1.0f / 20.0f);
+    const float maxY = ImGui::GetScrollMaxY();
+
+    // Neuer Finger: das innerste scrollbare Fenster unter dem Finger bekommt den Wisch
+    // (Kindfenster rufen das vor ihren Eltern auf). Die Maus-Position statt "hovered", weil
+    // ImGui bei Touch das Fenster unter dem Finger erst ein Bild spaeter kennt.
+    static int clickFrame = -1;
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (clickFrame != ImGui::GetFrameCount()) {
+            clickFrame = ImGui::GetFrameCount();
+            touchOwner_ = 0;
+        }
+        const bool inside = win->Rect().Contains(io.MouseClickedPos[0]);
+        if (touchOwner_ == 0 && inside && maxY > 0) touchOwner_ = id;
+        if (inside) {
+            st.scrolling = false;
+            st.vel = 0;
+            if (st.flinging) st.scrolling = true;  // Tippen stoppt nur das Gleiten, loest nichts aus
+            st.flinging = false;
+            st.anchorMouse = io.MousePos.y;
+            st.anchorScroll = ImGui::GetScrollY();
+        }
+    }
+
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (touchOwner_ != id) return;
+        const ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f);
+        if (!st.scrolling) {
+            // Nur senkrechtes Wischen scrollt; waagrecht bleibt fuer Regler und Figuren
+            if (std::abs(drag.y) < 8 * s || std::abs(drag.y) < std::abs(drag.x) * 1.3f) return;
+            st.scrolling = true;
+            st.anchorMouse = io.MousePos.y;  // ab hier ohne Sprung mitgehen
+            st.anchorScroll = ImGui::GetScrollY();
+            st.vel = 0;
+        }
+        const float target = std::clamp(st.anchorScroll - (io.MousePos.y - st.anchorMouse), 0.0f, maxY);
+        ImGui::SetScrollY(target);
+        // Tempo glaetten: Touch-Ereignisse kommen unregelmaessig
+        const float v = -io.MouseDelta.y / dt;
+        st.vel = st.vel * 0.6f + v * 0.4f;
+        // Was beim Antippen "gedrueckt" wurde, soll beim Loslassen nicht ausgeloest werden
+        if (ImGui::GetActiveID() != 0) ImGui::ClearActiveID();
         return;
     }
-    if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return;
-    const ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f);
-    // Nur senkrechtes Wischen scrollt; waagrecht bleibt fuer Regler und Figuren
-    if (std::abs(drag.y) < 12 * theme_.scale || std::abs(drag.y) < std::abs(drag.x) * 1.3f) return;
-    ImGui::SetScrollY(ImGui::GetScrollY() - io.MouseDelta.y);
-    // Was beim Antippen "gedrueckt" wurde, soll beim Loslassen nicht ausgeloest werden
-    if (ImGui::GetActiveID() != 0) ImGui::ClearActiveID();
+
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && touchOwner_ == id && st.scrolling) {
+        st.scrolling = false;
+        const float maxVel = 7000 * s;
+        st.vel = std::clamp(st.vel, -maxVel, maxVel);
+        st.flinging = std::abs(st.vel) > 120 * s;
+        st.pos = ImGui::GetScrollY();
+    }
+    touchScrollY_ = 0;
+
+    if (st.flinging) {
+        st.pos += st.vel * dt;
+        if (st.pos <= 0 || st.pos >= maxY) {
+            st.pos = std::clamp(st.pos, 0.0f, maxY);
+            st.flinging = false;
+        }
+        ImGui::SetScrollY(st.pos);
+        st.vel *= std::exp(-2.6f * dt);  // sanft abbremsen
+        if (std::abs(st.vel) < 25 * s) st.flinging = false;
+    }
 }
 
 bool GuiApp::handleBack() {
@@ -70,6 +129,15 @@ bool GuiApp::handleBack() {
     }
     if (mode_ == Mode::Training && drill_) {
         drill_.reset();
+        return true;
+    }
+    if (mode_ == Mode::Practice && practice_.kind != PracticeKind::None) {
+        practice_.kind = PracticeKind::None;
+        drill_.reset();  // zurueck auf die Unterseite der Kategorie
+        return true;
+    }
+    if (mode_ == Mode::Practice && practiceCat_ >= 0) {  // Unterseite -> Uebersicht
+        practiceCat_ = -1;
         return true;
     }
     if (mode_ != Mode::Home) {
@@ -114,6 +182,8 @@ void GuiApp::framePhone(ImVec2 full) {
             case Mode::Settings: pageSettings(); break;
             case Mode::Training: pageTraining(); break;
             case Mode::Plugins: pagePluginsPhone(); break;
+            case Mode::Practice: pagePractice(); break;
+            case Mode::Lan: pageLan(); break;
             default: break;
         }
         if (pageScroll_ >= 0 && ImGui::GetFrameCount() > 3) {
@@ -236,15 +306,17 @@ void GuiApp::drawBottomNav(float height) {
         const char* label;
         bool more;
     };
+    // Einfach: drei Wege zum Spielen/Lernen, dazu Start und Mehr
     const Item items[] = {{Mode::Home, &icon::home, tr("Start"), false},
-                          {Mode::Play, &icon::play, tr("Spielen"), false},
+                          {Mode::Bots, &icon::bot, tr("Bots"), false},
                           {Mode::Analysis, &icon::analysis, tr("Analyse"), false},
-                          {Mode::Training, &icon::training, tr("Training"), false},
+                          {Mode::Practice, &icon::bolt, tr("Üben"), false},
                           {Mode::Settings, &icon::menu, tr("Mehr"), true}};
     const float w = W / 5;
     for (int i = 0; i < 5; ++i) {
         const Item& it = items[i];
-        const bool active = it.more ? (moreOpen_ || inMore(mode_)) : (!moreOpen_ && mode_ == it.mode);
+        const bool same = mode_ == it.mode || (it.mode == Mode::Practice && mode_ == Mode::Training);
+        const bool active = it.more ? (moreOpen_ || inMore(mode_)) : (!moreOpen_ && same);
         const ImVec2 a(wp.x + i * w, wp.y);
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(i);
@@ -254,14 +326,24 @@ void GuiApp::drawBottomNav(float height) {
         const ImU32 col = Theme::u32(active ? c.accentText : c.text);
         Theme::glyphCentered(dl, theme_.body, 24 * s, ImVec2(a.x + w * 0.5f, a.y + 22 * s), col, *it.glyph);
         ImFont* sf = theme_.strong ? theme_.strong : ImGui::GetFont();
-        const ImVec2 ls = sf->CalcTextSizeA(12.5f * s, FLT_MAX, 0.0f, it.label);
-        dl->AddText(sf, 12.5f * s, ImVec2(a.x + (w - ls.x) * 0.5f, a.y + 40 * s), col, it.label);
+        // Lange Woerter ("Mehrspieler") etwas kleiner, damit sie in ihr Feld passen
+        float fs = 12.5f * s;
+        ImVec2 ls = sf->CalcTextSizeA(fs, FLT_MAX, 0.0f, it.label);
+        if (ls.x > w - 14 * s) {
+            fs *= (w - 14 * s) / ls.x;
+            ls = sf->CalcTextSizeA(fs, FLT_MAX, 0.0f, it.label);
+        }
+        dl->AddText(sf, fs, ImVec2(a.x + (w - ls.x) * 0.5f, a.y + 40 * s + (12.5f * s - fs) * 0.5f), col, it.label);
         if (clicked) {
             if (it.more) {
                 moreOpen_ = !moreOpen_;
             } else {
                 moreOpen_ = false;
-                if (it.mode == Mode::Training && mode_ == Mode::Training) drill_.reset();  // nochmal tippen: zur Uebersicht
+                if (it.mode == Mode::Practice && (mode_ == Mode::Practice || mode_ == Mode::Training)) {  // nochmal: Uebersicht
+                    practice_.kind = PracticeKind::None;
+                    drill_.reset();
+                    practiceCat_ = -1;
+                }
                 mode_ = it.mode;
             }
         }
@@ -277,15 +359,16 @@ void GuiApp::drawMoreSheet(ImVec2 bottomLeft, float width) {
         const char* label;
         int special;  // 0 Bereich, 1 Hell/Dunkel
     };
-    const Entry entries[] = {{Mode::Bots, &icon::bot, tr("Bots"), 0},
-                             {Mode::Games, &icon::games, tr("Partien"), 0},
-                             {Mode::Stats, &icon::stats, tr("Statistik"), 0},
-                             {Mode::Plugins, &icon::plugin, tr("Plugins"), 0},
-                             {Mode::Settings, &icon::settings, tr("Einstellungen"), 0},
-                             {Mode::Home, settings_.darkTheme ? &icon::lightMode : &icon::darkMode,
-                              settings_.darkTheme ? tr("Helles Design") : tr("Dunkles Design"), 1}};
+    std::vector<Entry> entries;
+    if (gameInProgress()) entries.push_back({Mode::Play, &icon::play, tr("Laufende Partie"), 0});
+    entries.push_back({Mode::Games, &icon::games, tr("Partien"), 0});
+    entries.push_back({Mode::Stats, &icon::stats, tr("Statistik"), 0});
+    entries.push_back({Mode::Plugins, &icon::plugin, tr("Mods"), 0});
+    entries.push_back({Mode::Settings, &icon::settings, tr("Einstellungen"), 0});
+    entries.push_back({Mode::Home, settings_.darkTheme ? &icon::lightMode : &icon::darkMode,
+                       settings_.darkTheme ? tr("Helles Design") : tr("Dunkles Design"), 1});
     const float rowH = 54 * s;
-    const int n = static_cast<int>(std::size(entries));
+    const int n = static_cast<int>(entries.size());
     const ImVec2 a(bottomLeft.x + 10 * s, bottomLeft.y - n * rowH - 18 * s), b(bottomLeft.x + width - 10 * s, bottomLeft.y - 8 * s);
     // Eigenes Fenster obenauf, damit Klicks hier landen und nicht im Inhalt darunter
     ImGui::SetNextWindowPos(a);
@@ -320,6 +403,11 @@ void GuiApp::drawMoreSheet(ImVec2 bottomLeft, float width) {
                 applyTheme();
                 saveSettings();
             } else {
+                if (e.mode == Mode::Practice && mode_ == Mode::Practice) {  // nochmal: zur Uebersicht
+                    practice_.kind = PracticeKind::None;
+                    drill_.reset();
+                    practiceCat_ = -1;
+                }
                 mode_ = e.mode;
             }
             moreOpen_ = false;
@@ -373,70 +461,11 @@ void GuiApp::drawHomePhone() {
 
     // --- Spielen ---------------------------------------------------------------------------
     {
-        const float h = pad + 26 * s + 52 * s + 10 * s + 52 * s + 10 * s + 2 * 48 * s + 8 * s + pad;
+        const float h = pad + 30 * s + 3 * 54 * s + 2 * 8 * s + pad;
         theme_.box(dl, ImVec2(x0, y), ImVec2(x0 + W, y + h));
         dl->AddText(sf, 17 * s, ImVec2(x0 + pad, y + pad), Theme::u32(c.text), tr("Spielen"));
         float py = y + pad + 30 * s;
-        struct Quick {
-            const char* big;
-            const char* small;
-            const char* preset;
-        };
-        const Quick quick[3] = {{"1 min", "Bullet", "1+0"}, {"10 min", "Schnell", "10+0"}, {"3 + 2", "Blitz", "3+2"}};
-        const float cw = (W - 2 * pad - 2 * 8 * s) / 3;
-        for (int i = 0; i < 3; ++i) {
-            int idx = 0;
-            for (int k = 0; k < detail::kTimePresetCount; ++k)
-                if (std::string(detail::kTimePresets[k].label) == quick[i].preset) idx = k;
-            ImGui::SetCursorScreenPos(ImVec2(x0 + pad + i * (cw + 8 * s), py));
-            const std::string id = "##pq" + std::to_string(i);
-            if (timeChip(id.c_str(), quick[i].big, tr(quick[i].small), tcPreset_ == idx, ImVec2(cw, 52 * s))) tcPreset_ = idx;
-        }
-        py += 52 * s + 10 * s;
-        ImGui::SetCursorScreenPos(ImVec2(x0 + pad, py));
-        ImGui::PushFont(theme_.strong, 18.0f);
-        if (primaryButton((std::string(icon::start) + "  " + tr("Partie starten")).c_str(), ImVec2(W - 2 * pad, 52 * s))) {
-            startNewGame();
-            mode_ = Mode::Play;
-            playTab_ = 1;
-        }
-        ImGui::PopFont();
-        py += 52 * s + 10 * s;
-        struct Entry {
-            const Icon* glyph;
-            const char* label;
-            int what;
-        };
-        const Entry entries[4] = {{&icon::bot, "Gegen Bots", 0}, {&icon::people, "Zu zweit", 1}, {&icon::training, "Training", 2},
-                                  {&icon::plugin, "Plugins", 3}};
-        const float ew = (W - 2 * pad - 8 * s) / 2;
-        for (int i = 0; i < 4; ++i) {
-            const ImVec2 a(x0 + pad + (i % 2) * (ew + 8 * s), py + (i / 2) * (48 * s + 8 * s));
-            ImGui::SetCursorScreenPos(a);
-            ImGui::PushID(i);
-            const bool clicked = ImGui::InvisibleButton("##pe", ImVec2(ew, 48 * s));
-            const bool hovered = ImGui::IsItemActive();
-            ImGui::PopID();
-            theme_.box(dl, a, ImVec2(a.x + ew, a.y + 48 * s), hovered ? c.surfaceRaised : c.surface, 1.0f);
-            const std::string label = tr(entries[i].label);
-            const ImVec2 ls = sf->CalcTextSizeA(15.5f * s, FLT_MAX, 0.0f, label.c_str());
-            const float lx = a.x + (ew - ls.x) * 0.5f + 12 * s;
-            Theme::glyphCentered(dl, theme_.body, 21 * s, ImVec2(lx - 16 * s, a.y + 24 * s), Theme::u32(c.text), *entries[i].glyph);
-            dl->AddText(sf, 15.5f * s, ImVec2(lx, a.y + 24 * s - ls.y * 0.5f), Theme::u32(c.text), label.c_str());
-            if (clicked) {
-                switch (entries[i].what) {
-                    case 0: mode_ = Mode::Bots; break;
-                    case 1:
-                        selectedProfile_ = -1;
-                        startNewGame();
-                        mode_ = Mode::Play;
-                        playTab_ = 1;
-                        break;
-                    case 2: mode_ = Mode::Training; break;
-                    case 3: mode_ = Mode::Plugins; break;
-                }
-            }
-        }
+        homePlayButtons(x0 + pad, py, W - 2 * pad, 3 * 54 * s + 2 * 8 * s, 16.5f);
         y += h + gap;
     }
 

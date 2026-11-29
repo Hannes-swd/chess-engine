@@ -3,6 +3,7 @@
 #include "core/fen.hpp"
 
 #include <cctype>
+#include <cstdlib>
 
 namespace chess {
 
@@ -34,11 +35,25 @@ std::string toUci(const Position& pos, const Move& m) {
     return s;
 }
 
+// Passt der Zug zur Tarnfigur? Bei einer Bauern-Tarnung: ein Schritt vor, Doppelschritt von der
+// Grundreihe, schraeg schlagen. Sonst verraet der Zug die Figur und wird mit ihrem echten Buchstaben notiert.
+static bool fitsDisguise(const Position& pos, const Move& m, Color mover, const PieceType& disguise, bool capture) {
+    if (!disguise.pawnLike) return true;
+    const int dir = mover == Color::White ? 1 : -1;
+    const int dx = pos.fileOf(m.to) - pos.fileOf(m.from);
+    const int dy = (pos.rankOf(m.to) - pos.rankOf(m.from)) * dir;
+    const int homeRank = mover == Color::White ? 1 : pos.height() - 2;
+    if (capture) return std::abs(dx) == 1 && dy == 1;
+    return dx == 0 && (dy == 1 || (dy == 2 && pos.rankOf(m.from) == homeRank));
+}
+
 std::string toSan(Position& pos, const Move& m) {
     std::string san;
     const Piece moved = pos.at(m.from);
-    const PieceType& t = pos.registry().get(moved.type);
     const bool capture = (m.flags & (FlagCapture | FlagEnPassant)) != 0;
+    const PieceType& real = pos.registry().get(moved.type);
+    const PieceType& looks = pos.registry().shown(moved.type);
+    const PieceType& t = &looks != &real && fitsDisguise(pos, m, moved.color, looks, capture) ? looks : real;
 
     if (m.flags & FlagCastle) {
         san = pos.fileOf(m.rookFrom) > pos.fileOf(m.from) ? "O-O" : "O-O-O";

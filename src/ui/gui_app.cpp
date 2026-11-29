@@ -28,7 +28,7 @@ int materialOf(const Position& pos, Color c) {
     int sum = 0;
     for (Square s = 0; s < pos.squareCount(); ++s) {
         const Piece& p = pos.at(s);
-        if (!p.empty() && p.color == c && !pos.registry().get(p.type).royal) sum += pos.registry().get(p.type).value;
+        if (!p.empty() && p.color == c && !pos.registry().get(p.type).royal) sum += pos.registry().shown(p.type).value;
     }
     return sum;
 }
@@ -89,6 +89,7 @@ GuiApp::GuiApp(Theme& theme, bool sandbox) : theme_(theme), exeDir_(env::executa
     selectedProfile_ = keep;
     loadResume();  // nach startNewGame, das eine alte Fortsetzung sonst verwerfen wuerde
     mode_ = Mode::Home;
+    lanLoad();  // war man zuletzt "im WLAN sichtbar", gleich wieder sichtbar sein
 }
 
 GuiApp::~GuiApp() {
@@ -112,6 +113,7 @@ Engine& GuiApp::engineFor(EngineChoice choice) {
 }
 
 void GuiApp::startNewGame() {
+    if (!lanStarting_ && lanActive()) lanEnd();  // neue Partie hier: WLAN-Partie verlassen
     if (analysisRunning()) analysisStop_->store(true);
     game_ = Game(currentVariant());
     premove_.reset();
@@ -163,9 +165,21 @@ void GuiApp::startNewGame() {
         flipped_ = botColor_ == Color::White;
     }
     undoUsed_ = hintUsed_ = fenGame_ = false;
+    // Vorgabe: der Staerkere spielt ohne eine Figur (nur Standardschach)
+    oddsGame_ = false;
+    if (bot_ && oddsChoice_ > 0 && settings_.plugins.empty()) {
+        Position p = game_.position();
+        applyOdds(p, oddsBotGives_ ? botColor_ : opposite(botColor_), oddsChoice_);
+        Variant v = currentVariant();
+        v.startFen = toFen(p);
+        game_ = Game(v);
+        oddsGame_ = true;
+    }
     lastRatedDelta_ = 0;
     if (stockfish_ && !engineBusy()) stockfish_->newGame();
     applyPluginUi();  // Meldungen aus on_setup
+    pick_ = SecretPickPhase{};
+    if (!lanStarting_) beginSecretPick();  // WLAN-Partien waehlen, sobald die Rollen feststehen
 }
 
 // ===========================================================================
@@ -175,8 +189,10 @@ void GuiApp::startNewGame() {
 bool GuiApp::isRated() const { return unratedReason().empty(); }
 
 std::string GuiApp::unratedReason() const {
+    if (lanActive()) return tr("Partie im WLAN");
     if (!bot_) return tr("Zu zweit am Brett wird nicht gewertet");
     if (fenGame_) return tr("Eigene Startstellung");
+    if (oddsGame_) return tr("Mit Vorgabe gespielt");
     if (pluginGame_) return tr("Mit Plugins gespielt");
     if (undoUsed_) return tr("Zug zurückgenommen");
     if (hintUsed_) return tr("Tipp benutzt");
@@ -195,6 +211,10 @@ void GuiApp::rateFinishedGame() {
     if (out.result == GameResult::WhiteWins) score = human == Color::White ? 1.0 : 0.0;
     if (out.result == GameResult::BlackWins) score = human == Color::Black ? 1.0 : 0.0;
     lastRatedDelta_ = applyResult(player_, botElo_, score, env::timestamp(), bot_->profile().name);
+    if (score == 1.0 && botElo_ > practiceValue("bestBeaten")) {  // fuer die Erfolge
+        setPracticeValue("bestBeaten", botElo_);
+        saveTraining();
+    }
 
     if (!sandbox_) {
         std::ofstream file(env::profileFile(), std::ios::binary);
@@ -216,6 +236,9 @@ void GuiApp::loadFen(const std::string& fen) {
         gamePlugins_.clear();
         flipped_ = bot_ ? botColor_ == Color::White : false;
         fenGame_ = true;
+        oddsGame_ = false;
+        endgameGen_ = -1;  // eine geladene Stellung beendet eine laufende Endspiel-Uebung (startEndgame setzt neu)
+        pick_ = SecretPickPhase{};
         setStatus(tr("Stellung geladen"));
     } catch (const std::exception& e) {
         setStatus(std::string(tr("FEN ungültig: ")) + e.what());
@@ -247,6 +270,7 @@ void GuiApp::playMove(const Move& m) {
     if (!commitMove(m)) return;
     view_ = -1;
     if (mode_ == Mode::Play) playTab_ = 1;  // sobald gezogen wird: Zugliste zeigen
+    lanAfterLocalMove();
 }
 
 void GuiApp::tickClock() {
@@ -256,7 +280,7 @@ void GuiApp::tickClock() {
 
     const Color side = game_.position().sideToMove();
     clock_.consume(side, elapsed);
-    if (!clock_.flagged(side)) return;
+    if (lanGame_.role == 2 || !clock_.flagged(side)) return;  // WLAN-Gast: die Zeit entscheidet der Gastgeber
 
     pendingBot_.reset();
     const Color other = opposite(side);
@@ -267,6 +291,7 @@ void GuiApp::tickClock() {
 }
 
 void GuiApp::resign() {
+    if (lanResign()) return;
     if (game_.outcome().over()) return;
     const Color loser = bot_ ? opposite(botColor_) : game_.position().sideToMove();
     pendingBot_.reset();
@@ -297,6 +322,10 @@ void GuiApp::reloadProfiles() {
 }
 
 void GuiApp::undo() {
+    if (lanActive()) {
+        setStatus(tr("Im WLAN-Spiel kann man nicht zurücknehmen"));
+        return;
+    }
     if (botThinking()) {
         setStatus(tr("Der Bot denkt gerade – gleich nochmal versuchen"));
         return;
@@ -412,6 +441,17 @@ void GuiApp::pollJobs() {
                     else
                         setStatus(tr("Vorzug nicht mehr möglich"));
                 }
+            } else if (secretGame()) {
+                // Der Bot kannte deine getarnte Figur nicht – sein Zug geht so nicht (z. B. steht er im Schach
+                // durch eine geheime Dame). Dann zieht er einen der wirklich erlaubten Zuege.
+                const std::vector<Move> legal = game_.legalMoves();
+                if (!legal.empty()) {
+                    const Move m = legal[std::random_device{}() % legal.size()];
+                    Position t2 = game_.position();
+                    lastBotSan_ = toSan(t2, m);
+                    commitMove(m);
+                    lastBotInfo_ = lastBotSan_;
+                }
             }
         }
     }
@@ -446,6 +486,7 @@ void GuiApp::pollJobs() {
 }
 
 void GuiApp::maybeStartBot() {
+    if (pick_.active) return;  // erst die geheime Auswahl
     if (!bot_ || engineBusy() || pendingBot_) return;
     // Aenderungen aus "Bot anpassen" uebernehmen – hier rechnet garantiert kein Thread mit dem Profil
     if (botProfileDirty_ && activeProfile_ >= 0 && activeProfile_ < static_cast<int>(profiles_.size()))
@@ -465,11 +506,29 @@ void GuiApp::maybeStartBot() {
     Engine* engine = &engineFor(bot_->profile().engine);
     botJobGen_ = generation_;
     botJobPly_ = game_.ply();
+    // Geheime Figuren: der Bot soll fair spielen und deine Tarnung nicht kennen.
+    // Er rechnet auf einer Stellung, in der deine getarnten Figuren wirklich das sind, wonach sie aussehen.
+    Game view = game_;
+    if (secretGame()) {
+        Position masked = game_.position();
+        const PieceRegistry& reg = masked.registry();
+        for (Square s = 0; s < masked.squareCount(); ++s) {
+            const Piece p = masked.at(s);
+            if (p.empty() || p.color == botColor_ || reg.get(p.type).looksLike.empty()) continue;
+            if (const auto looks = reg.findById(reg.get(p.type).looksLike)) masked.place(s, Piece{*looks, p.color}, false);
+        }
+        Game g(game_.variant());
+        if (g.replaceStart(masked)) view = std::move(g);
+    }
     botJob_ = std::async(std::launch::async,
-                         [g = game_, b = bot_, engine, ctx]() { return b->choose(g, *engine, ctx); });
+                         [g = std::move(view), b = bot_, engine, ctx]() { return b->choose(g, *engine, ctx); });
 }
 
 void GuiApp::startAnalysis() {
+    if (secretGame() && !game_.outcome().over()) {  // wuerde die geheimen Figuren verraten
+        setStatus(tr("Mit geheimen Figuren erst nach der Partie analysieren"));
+        return;
+    }
     if (engineBusy() || game_.ply() == 0) return;
     Engine* engine = &engineFor(EngineChoice::Auto);
     SearchLimits lim;
@@ -488,14 +547,26 @@ void GuiApp::startAnalysis() {
     analysisJob_ = std::async(std::launch::async, [g = game_, engine, lim, stop = analysisStop_,
                                                    done = progressDone_, total = progressTotal_]() {
         (void)stop;  // haelt das Flag am Leben, solange die Analyse laeuft
-        return analyseGame(g, *engine, lim, {}, [done, total](int d, int t) {
-            done->store(d);
-            total->store(t);
-        });
+        // Geheime Figuren: jeden Zug so bewerten, wie ihn der Ziehende sehen konnte
+        return analyseGame(
+            g, *engine, lim, {},
+            [done, total](int d, int t) {
+                done->store(d);
+                total->store(t);
+            },
+            true);
     });
 }
 
 void GuiApp::startHint() {
+    if (secretGame()) {
+        setStatus(tr("Mit geheimen Figuren gibt es keine Tipps"));
+        return;
+    }
+    if (lanActive()) {
+        setStatus(tr("Im WLAN-Spiel gibt es keine Tipps"));
+        return;
+    }
     if (engineBusy() || game_.outcome().over()) return;
     if (bot_ && game_.position().sideToMove() == botColor_) return;  // Tipp nur fuer den eigenen Zug
     if (currentHint()) return;  // schon da
@@ -535,6 +606,7 @@ const Position& GuiApp::viewedPosition() const { return view_ < 0 ? game_.positi
 
 // Name fuer Dateien (PGN, Statistik): immer Deutsch, "Du" fuer dich – daran erkennen Statistik und Aufgaben deine Partien
 std::string GuiApp::pgnName(Color side) const {
+    if (lanActive()) return side == lanGame_.remote ? lanGame_.peerName : "Du";
     if (bot_) return side == botColor_ ? bot_->profile().name : "Du";
     for (const auto& [k, v] : loadedTags_)  // geoeffnete Partie: Namen aus der Datei
         if (k == (side == Color::White ? "White" : "Black") && !v.empty() && v != "?") return v;
@@ -665,6 +737,16 @@ void GuiApp::handleShortcuts() {
 }
 
 void GuiApp::frame() {
+    // Anfragen aus dem WLAN liegen ueber allem – nach dem Hauptfenster zeichnen (auch bei fruehem return)
+    struct InboxLast {
+        GuiApp* app;
+        ~InboxLast() { app->drawLanInbox(); }
+    } inboxLast{this};
+    if (themePending_) {
+        themePending_ = false;
+        theme_.apply();
+    }
+    lanTick();
     tickClock();
     pollJobs();
     maybeStartBot();
@@ -674,6 +756,7 @@ void GuiApp::frame() {
     if (game_.outcome().over() && savedGen_ != generation_) savePgn(true);
     rateFinishedGame();
     tickDrill();
+    tickPractice();
     // Nachspielen / Zeitraffer: Zuege laufen von selbst ab, ein Klick oder eine Pfeiltaste haelt an
     if (autoplay_) {
         const int stopAt = autoplayTarget_ >= 0 ? std::min(autoplayTarget_, game_.ply()) : game_.ply();
@@ -693,7 +776,8 @@ void GuiApp::frame() {
     if (clock_.control().enabled() && !game_.outcome().over() && game_.ply() > 0) {
         const Color side = game_.position().sideToMove();
         const int ms = clock_.remaining(side);
-        if ((!bot_ || side != botColor_) && ms < 10000 && ms / 1000 != lastTickSecond_) {
+        if ((!bot_ || side != botColor_) && !(lanActive() && side == lanGame_.remote) && ms < 10000 &&
+            ms / 1000 != lastTickSecond_) {
             lastTickSecond_ = ms / 1000;
             playSound(Sound::Kind::Tick);
         }
@@ -767,6 +851,8 @@ void GuiApp::frame() {
             case Mode::Stats: pageStats(); break;
             case Mode::Settings: pageSettings(); break;
             case Mode::Training: pageTraining(); break;
+            case Mode::Practice: pagePractice(); break;
+            case Mode::Lan: pageLan(); break;
             default: break;
         }
         if (pageScroll_ >= 0 && ImGui::GetFrameCount() > 3) {  // erst scrollen, wenn die Seite ihre Hoehe kennt
@@ -823,6 +909,10 @@ void GuiApp::drawBoardArea() {
     const bool hasEval = settings_.evalBar && whiteEvalAt(viewPly()).has_value();
     const float evalW = hasEval ? 12.0f * s + gap : 0.0f;
 
+    if (mode_ == Mode::Practice) {
+        drawPracticeBoard();
+        return;
+    }
     if (drillActive()) {
         drawDrillBoard();
         return;
@@ -832,8 +922,8 @@ void GuiApp::drawBoardArea() {
         return;
     }
     const GameOutcome out = game_.outcome();
-    const bool humanTurn = !bot_ || game_.position().sideToMove() != botColor_;
-    const bool interactive = !preview_ && isLive() && !out.over() && humanTurn && !botThinking();
+    const bool humanTurn = (!bot_ || game_.position().sideToMove() != botColor_) && !lanRemoteToMove();
+    const bool interactive = !preview_ && isLive() && !out.over() && humanTurn && !botThinking() && !pick_.active;
     // Waehrend der Bot am Zug ist, darf man einen Zug vormerken (eigene Figuren, als waere man dran)
     const bool premoveMode = settings_.premoves && bot_ && !preview_ && isLive() && !out.over() && !humanTurn;
     Position premovePos = game_.position();
@@ -849,12 +939,14 @@ void GuiApp::drawBoardArea() {
     BoardOverlay ov;
     ov.showCoordinates = settings_.coordinates;
     ov.showHints = settings_.legalMoves;
-    ov.showDanger = settings_.dangerTargets;
+    // Geheime Figuren: nichts anzeigen, was die Zuege des Gegners (und damit seine Tarnung) verraet
+    const bool secret = secretGame();
+    ov.showDanger = settings_.dangerTargets && !secret;
     ov.showCheck = settings_.checkGlow;
     ov.showTargetFrame = settings_.targetFrame;
     ov.allowAnnotations = settings_.annotations;
-    if (settings_.hangingPieces && isLive() && !out.over())
-        ov.hangingFor = bot_ ? opposite(botColor_) : game_.position().sideToMove();
+    if (settings_.hangingPieces && isLive() && !out.over() && !secret)
+        ov.hangingFor = lanActive() ? opposite(lanGame_.remote) : bot_ ? opposite(botColor_) : game_.position().sideToMove();
     const int ply = viewPly();
     if (preview_) {
         // Variante: letzter gezeigter Zug markiert, naechster Zug als Pfeil
@@ -864,13 +956,23 @@ void GuiApp::drawBoardArea() {
             ov.arrows.push_back({p.moves[static_cast<size_t>(p.index)], Theme::u32(theme_.p().arrow)});
     } else {
         if (ply > 0 && settings_.lastMove) ov.lastMove = game_.moves()[static_cast<size_t>(ply - 1)];
-        if (settings_.bestArrow)
+        // Analyse: Pfeile erklaeren den zuletzt gezeigten Zug (wie die Coach-Karte daneben):
+        // rot = dein Fehler, gruen = besser, blau = was der Gegner jetzt droht
+        const MoveReview* last = analysis_ && ply > 0 ? reviewFor(ply - 1) : nullptr;
+        if (last && (!isLive() || mode_ == Mode::Analysis)) {
+            if (isError(last->quality)) {
+                ov.arrows.push_back({last->played, coachArrowColor(0)});
+                if (last->best.valid()) ov.arrows.push_back({last->best, coachArrowColor(1)});
+            }
+            if (!last->threatLine.empty()) ov.arrows.push_back({last->threatLine.front(), coachArrowColor(2)});
+        } else if (settings_.bestArrow) {
             if (const MoveReview* r = reviewFor(ply); r && r->best.valid())
                 ov.arrows.push_back({r->best, Theme::u32(theme_.p().arrow)});
+        }
         // Tipp in Messing (wie die Analyse) – Gruen bleibt den eigenen Pfeilen vorbehalten
         if (const auto h = currentHint(); h && isLive()) ov.arrows.push_back({*h, Theme::u32(theme_.p().arrow)});
         // Bedrohungen: was der Gegner gerade schlagen koennte (rot)
-        if (settings_.threats && isLive() && !out.over())
+        if (settings_.threats && isLive() && !out.over() && !secret)
             for (const Move& t : threatMoves()) ov.arrows.push_back({t, Theme::u32(theme_.p().qBlunder, 0.62f)});
         // Bewertungs-Abzeichen auf dem Zielfeld des letzten Zuges
         if (settings_.moveMarks && ply > 0)
@@ -890,6 +992,10 @@ void GuiApp::drawBoardArea() {
         } else {
             playMove(*mv);
         }
+    }
+    if (secret) {
+        secretPickBoardClick();
+        drawSecretMarks();
     }
     if (premove_ && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
         ImGui::IsMouseHoveringRect(board_.boardMin(), board_.boardMax()))
@@ -1170,8 +1276,7 @@ void GuiApp::drawResultCard(ImVec2 bmin, ImVec2 bmax) {
     };
     auto doNew = [&] {
         resultDismissed_ = true;
-        mode_ = Mode::Play;
-        playTab_ = 0;  // Gegner, Zeit und Farbe neu waehlen
+        newGameChoice();  // zurueck zur passenden Auswahl (Bots, Mehrspieler oder Start)
     };
     auto doHome = [&] {
         resultDismissed_ = true;
@@ -1288,7 +1393,9 @@ void GuiApp::applyTheme() {
     setLanguage(settings_.language == 1 ? Language::English : Language::German);
     plugins::setLanguage(settings_.language == 1);
     pluginSummaries_.clear();  // "Was es aendert" in der neuen Sprache
-    theme_.apply();
+    // Farben erst zu Beginn des naechsten Bildes setzen: Wird mitten im Zeichnen umgeschaltet (Mond-Knopf),
+    // wuerde ein offenes PopStyleColor sonst die alte Farbe zurueckschreiben (z. B. dunkle Knoepfe im hellen Modus).
+    themePending_ = true;
 }
 
 bool GuiApp::settingsPart(int part) {
@@ -1387,6 +1494,37 @@ bool GuiApp::settingsPart(int part) {
     option(tr("Bewertungsbalken neben dem Brett"), &settings_.evalBar, nullptr);
     option(tr("Besten Zug als Pfeil zeigen"), &settings_.bestArrow, nullptr);
     option(tr("?!  ?  ??  in der Zugliste"), &settings_.moveMarks, nullptr);
+
+    // Mehrspieler: Name und Sichtbarkeit im WLAN (Freunde stehen unter Mehrspieler > Im WLAN)
+    sectionTitle(tr("Mehrspieler im WLAN"));
+    lanLoad();
+    ImGui::TextUnformatted(tr("Dein Name"));
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputText("##lanname", lanNameBuf_, sizeof(lanNameBuf_));
+    if (ImGui::IsItemDeactivatedAfterEdit() && lanNameBuf_[0]) {
+        lanName_ = lanNameBuf_;
+        lan_.setName(lanName_);
+        lanSave();
+    }
+    bool visible = lan_.running();
+    if (toggleRow(tr("Im WLAN sichtbar"), &visible, tr("Andere sehen dich und können dich herausfordern."))) {
+        if (visible) {
+            lanEnsureStarted();
+        } else {
+            if (lanActive()) lanEnd();
+            lan_.stop();
+            lanSave();
+        }
+    }
+    if (lan_.running()) {
+        const auto addrs = lan_.addresses();
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(theme_.p().textMuted, "%s",
+                           (addrs.empty() ? std::string(tr("Kein WLAN gefunden – bist du verbunden?"))
+                                          : std::string(tr("Erreichbar unter ")) + addrs.front() + ":" + std::to_string(lan_.port()))
+                               .c_str());
+        ImGui::PopTextWrapPos();
+    }
 
     }
     if (part == 2) {
@@ -1657,6 +1795,46 @@ void GuiApp::botEditor() {
     if (ImGui::Button(tr("Zurücksetzen"), ImVec2(half, 0))) {
         reloadProfiles();
         changed = true;
+    }
+
+    // Loeschen: eigene Bots ganz, veraenderte Standard-Bots zurueck zum Original. Zwei Klicks, damit nichts
+    // aus Versehen verschwindet. Die mitgelieferten Bots selbst bleiben immer da.
+    {
+        static std::string confirmId;
+        std::error_code ec;
+        const fs::path own = env::userBotsDir() / (p.id + ".json");
+        const bool builtIn = fs::exists(exeDir_ / "bots" / (p.id + ".json"), ec);
+        const bool hasOwnFile = !p.id.empty() && fs::exists(own, ec);
+        if (!builtIn || hasOwnFile) {
+            const bool confirming = confirmId == p.id;
+            const char* label = builtIn ? (confirming ? tr("Wirklich? Änderungen verwerfen") : tr("Original wiederherstellen"))
+                                        : (confirming ? tr("Wirklich löschen?") : tr("Bot löschen"));
+            ImGui::PushStyleColor(ImGuiCol_Button, confirming ? theme_.p().qBlunder : theme_.p().surface);
+            ImGui::PushStyleColor(ImGuiCol_Text, confirming ? ImVec4(1, 1, 1, 1) : theme_.p().qBlunder);
+            const bool hit = ImGui::Button((std::string(icon::deleteOutline) + "  " + label).c_str(), ImVec2(-FLT_MIN, 0));
+            ImGui::PopStyleColor(2);
+            if (hit && !confirming) {
+                confirmId = p.id;
+            } else if (hit) {
+                confirmId.clear();
+                const std::string name = p.displayName(english());
+                if (!sandbox_ && hasOwnFile) fs::remove(own, ec);
+                if (activeProfile_ == selectedProfile_) activeProfile_ = -1;  // laufende Partie behaelt ihren Bot
+                reloadProfiles();
+                if (sandbox_ && !builtIn)  // Testmodus: nichts loeschen, nur aus der Liste nehmen
+                    profiles_.erase(std::remove_if(profiles_.begin(), profiles_.end(),
+                                                   [&](const BotProfile& q) { return q.id == p.id; }),
+                                    profiles_.end());
+                if (builtIn) {
+                    setStatus(name + tr(" ist wieder im Original"));
+                } else {
+                    selectedProfile_ = -1;
+                    botEditOpen_ = false;
+                    setStatus(name + tr(" gelöscht"));
+                }
+                return;  // p zeigt nicht mehr auf einen gueltigen Bot
+            }
+        }
     }
 
     if (changed && selectedProfile_ == activeProfile_ && bot_) botProfileDirty_ = true;

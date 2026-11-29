@@ -390,14 +390,14 @@ std::optional<Move> BoardView::draw(const Position& pos, const std::vector<Move>
     for (Square s = 0; s < pos.squareCount(); ++s) {
         const Piece& p = pos.at(s);
         if (p.empty() || (dragVisible && s == dragFrom_) || animated(s)) continue;
-        drawPiece(dl, theme, pos.registry().get(p.type), p.color, squareCenter(pos, s), cell_);
+        drawPiece(dl, theme, pos.registry().shown(p.type), p.color, squareCenter(pos, s), cell_);
     }
     if (anim_) {
         auto glide = [&](Square from, Square to) {
             if (from == NoSquare || to == NoSquare || pos.at(to).empty()) return;
             const ImVec2 a = squareCenter(pos, from), b = squareCenter(pos, to);
             const Piece& p = pos.at(to);
-            drawPiece(dl, theme, pos.registry().get(p.type), p.color, a + (b - a) * animT, cell_);
+            drawPiece(dl, theme, pos.registry().shown(p.type), p.color, a + (b - a) * animT, cell_);
         };
         if (anim_->rookTo != NoSquare) glide(anim_->rookFrom, anim_->rookTo);
         glide(anim_->from, anim_->to);
@@ -471,7 +471,7 @@ std::optional<Move> BoardView::draw(const Position& pos, const std::vector<Move>
     if (dragVisible && dragFrom_ != NoSquare) {
         const Piece& p = pos.at(dragFrom_);
         if (!p.empty())
-            drawPiece(ImGui::GetForegroundDrawList(), theme, pos.registry().get(p.type), p.color, mouse, cell_ * 1.08f);
+            drawPiece(ImGui::GetForegroundDrawList(), theme, pos.registry().shown(p.type), p.color, mouse, cell_ * 1.08f);
     }
 
     // --- Umwandlung --------------------------------------------------------------

@@ -132,6 +132,8 @@ std::string trainingToJson(const TrainingData& d) {
     mapJson("failedOn", d.failedOn);
     out += ",\n";
     mapJson("learnedOn", d.learnedOn);
+    out += ",\n";
+    mapJson("practice", d.practice);
     out += ",\n  \"harvested\": [";
     for (size_t i = 0; i < d.harvested.size(); ++i) out += std::string(i ? ", " : "") + "\"" + escaped(d.harvested[i]) + "\"";
     return out + "]\n}\n";
@@ -167,6 +169,7 @@ bool trainingFromJson(const std::string& text, TrainingData& d) {
     readMap("solvedOn", d.solvedOn);
     readMap("failedOn", d.failedOn);
     readMap("learnedOn", d.learnedOn);
+    readMap("practice", d.practice);
     if (const json::Value* h = v->find("harvested"); h && h->isArray())
         for (const json::Value& e : h->asArray())
             if (e.isString()) d.harvested.push_back(e.asString());

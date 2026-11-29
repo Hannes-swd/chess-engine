@@ -2,6 +2,7 @@
 
 #include "framework.hpp"
 
+#include "analysis/analysis.hpp"
 #include "core/fen.hpp"
 #include "core/notation.hpp"
 #include "engine/builtin_engine.hpp"
@@ -182,6 +183,72 @@ TEST_CASE(bundled_plugins_load_and_play) {
         for (const char* m : {"e4", "d5", "exd5"}) CHECK(g.play(m));
         // Auf d5 explodiert: weisser Bauer weg, schwarze Dame d8 bleibt (2 Felder entfernt)
         CHECK(g.position().at(g.position().square(3, 4)).empty());
+    }
+}
+
+TEST_CASE(secret_queen_is_disguised_until_it_moves_like_a_queen) {
+    const auto all = discover({CHESS_PLUGINS_DIR});
+    const PluginInfo* info = findPlugin(all, "geheime_dame");
+    CHECK(info != nullptr);
+    if (!info) return;
+    const VariantBuild b = buildVariant({*info});
+    CHECK(b.errors.empty());
+    const Variant& v = b.variant;
+    CHECK_EQ(v.secretPick.count, 2);
+    CHECK_EQ(v.secretPick.piece, std::string("pawn"));
+    Game g(v);
+    // Weiss waehlt e2 und d2, Schwarz e7 (wie die App nach der Auswahl)
+    Position p = g.startPosition();
+    const PieceTypeId secret = *p.registry().findById("geheime_dame");
+    const PieceTypeId queen = *p.registry().findById("queen");
+    for (const char* sq : {"e2", "d2", "e7"}) {
+        const Square s = *parseSquare(p, sq);
+        p.place(s, Piece{secret, p.at(s).color}, true);
+    }
+    CHECK(g.replaceStart(p));
+    // Sieht aus wie ein Bauer
+    CHECK_EQ(p.registry().shown(secret).id, std::string("pawn"));
+    // Bauernzug: bleibt getarnt, Zugliste sagt "e4"
+    CHECK(g.play("e4"));
+    CHECK_EQ(g.sanMoves().back(), std::string("e4"));
+    CHECK(g.position().at(*parseSquare(g.position(), "e4")).type == secret);
+    CHECK(g.play("e5"));  // schwarze geheime Dame, ebenfalls getarnt
+    CHECK_EQ(g.sanMoves().back(), std::string("e5"));
+    // Damenzug d2 -> h6? (d2-e3-f4-g5-h6 frei) verraet sie: echter Buchstabe, danach normale Dame
+    CHECK(g.play("d2h6"));
+    CHECK(g.sanMoves().back()[0] == 'G');
+    CHECK(g.position().at(*parseSquare(g.position(), "h6")).type == queen);
+    // Ein normaler Bauer kann das nicht
+    Game plain(v);
+    CHECK(!plain.play("d2h6"));
+}
+
+TEST_CASE(secret_queen_analysis_judges_what_the_mover_could_see) {
+    const auto all = discover({CHESS_PLUGINS_DIR});
+    const PluginInfo* info = findPlugin(all, "geheime_dame");
+    if (!info) return;
+    Game g(buildVariant({*info}).variant);
+    // Weiss hat eine geheime Dame auf c2 (sieht aus wie ein Bauer)
+    Position p = g.startPosition();
+    const PieceTypeId secret = *p.registry().findById("geheime_dame");
+    p.place(*parseSquare(p, "c2"), Piece{secret, Color::White}, true);
+    CHECK(g.replaceStart(p));
+    // 1. e3 e6 2. a3 Dh4 3. h3 Da4: Die Dame auf a4 kann nur die getarnte Dame (c2-b3-a4) schlagen.
+    for (const char* m : {"e3", "e6", "a3", "Qh4", "h3", "Qa4"}) CHECK(g.play(m));
+    // 3... Da4 haengt nur, weil die getarnte Dame c2 (Diagonale c2-b3-a4) sie schlagen kann.
+    BuiltinEngine e;
+    SearchLimits lim;
+    lim.depth = 3;
+    const GameAnalysis fair = analyseGame(g, e, lim, {}, {}, true);
+    const GameAnalysis full = analyseGame(g, e, lim, {}, {}, false);
+    CHECK(fair.ok && full.ok);
+    if (fair.ok && full.ok) {
+        // Mit allem Wissen droht nach Da4 die getarnte Dame: Gxa4. Schwarz konnte das nicht sehen:
+        // aus seiner Sicht ist c2 ein Bauer, die Drohung ist eine andere und die Stellung ausgeglichen.
+        CHECK(!full.moves[5].threatLineSan.empty() && full.moves[5].threatLineSan.front() == "Gxa4");
+        CHECK(fair.moves[5].threatLineSan.empty() || fair.moves[5].threatLineSan.front() != "Gxa4");
+        CHECK(std::abs(fair.moves[5].bestScore.value) < 200);
+        CHECK(full.moves[5].bestScore.value < -500);  // mit Wissen: Schwarz steht klar schlechter
     }
 }
 

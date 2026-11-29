@@ -27,6 +27,14 @@ The whole program speaks German and English: switch under **Settings → Languag
 - **Training from your own mistakes** – every mistake and blunder from the review becomes a
   "find the better move" puzzle. Spaced repetition: solved puzzles come back after days, missed ones
   soon. Older games can be reviewed afterwards.
+- **Practice (like the big chess sites, but local)** – *Puzzle Rush* (3 or 5 minutes, or until three
+  mistakes), *Puzzle Streak* and *rated puzzles* with their own puzzle rating, from a built-in collection
+  of 400 puzzles (generated with Stockfish, `tools/puzzle_gen.cpp`), *practise the mistakes of a game*
+  straight from the analysis, *guess the moves of famous games* (Opera Game, Immortal Game, Game of the
+  Century …), *endgames against the engine* (basic mates, opposition, Lucena, Philidor), *coordinate
+  training*, *solo chess*, a *board editor* (set up a position → play a bot or analyse it), a *chess clock*
+  for a real board and 21 *achievements*. Against bots there are also *odds games* (the bot or you without
+  a pawn, knight, rook or queen) and two new variant plugins: *Racing Kings* and *No Castling*.
 - **Openings** – more than 100 known lines, shown in the move list and the game list, plus an
   opening trainer where the opponent answers by the book.
 - **Rating and statistics** – a local rating against the bots with a history graph, results as a ring,
@@ -41,7 +49,7 @@ The whole program speaks German and English: switch under **Settings → Languag
   (or PGN from the clipboard) again and review them.
 - **Lua plugins** – change board size, add new pieces (also with their own move function), the
   starting position, move rules and win conditions. Sandboxed: no access to files, the system or the
-  network. Nine examples are included, among them mate-in-1 puzzles and starts from random
+  network. Eleven examples are included, among them mate-in-1 puzzles and starts from random
   middlegame positions. Active plugins are sorted by dragging – the top one wins in a conflict.
   Plugins can bring their own piece images, icons and preview pictures and trigger messages, sounds
   and marks; the bots calculate with the plugin rules. The guide is in

@@ -6,9 +6,12 @@
 #include "core/pgn.hpp"
 #include "engine/bot.hpp"
 #include "engine/builtin_engine.hpp"
+#include "engine/practice.hpp"
 #include "engine/rating.hpp"
 #include "engine/training.hpp"
 #include "engine/uci_engine.hpp"
+#include "net/lan.hpp"
+#include "net/qr.hpp"
 #include "ui/board_view.hpp"
 #include "ui/image_cache.hpp"
 #include "plugins/lua_plugin.hpp"
@@ -23,13 +26,14 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
 namespace chess::ui {
 
 // Bereiche der linken Navigation
-enum class Mode { Home, Play, Analysis, Training, Bots, Games, Stats, Plugins, Settings };
+enum class Mode { Home, Play, Analysis, Training, Bots, Games, Stats, Plugins, Settings, Practice, Lan };
 
 // Die komplette Oberflaeche:
 //   oben    Top-Leiste (Logo, Status, Elo, Bilanz, Engine, Design)
@@ -56,8 +60,8 @@ public:
     void requestTab(int tab) {
         static const Mode modes[] = {Mode::Play,     Mode::Bots,  Mode::Analysis, Mode::Games,    Mode::Settings,
                                      Mode::Play,     Mode::Training, Mode::Stats, Mode::Plugins, Mode::Training,
-                                     Mode::Home};
-        if (tab < 0 || tab > 10) return;
+                                     Mode::Home,     Mode::Lan,   Mode::Practice};
+        if (tab < 0 || tab > 12) return;
         trainTab_ = tab == 9 ? 1 : 0;
         mode_ = modes[tab];
         playTab_ = tab == 5 ? 0 : 1;
@@ -69,7 +73,11 @@ public:
         if (timePreset >= 0) tcPreset_ = timePreset;
         startNewGame();
     }
-    void requestEditorOpen() { mode_ = Mode::Bots; }
+    void requestEditorOpen() {
+        mode_ = Mode::Bots;
+        botEditOpen_ = true;
+    }
+    void requestNewBot() { createOwnBot(); }  // Tests: eigenen Bot anlegen (im Testmodus nicht gespeichert)
     void requestOpen(const std::string& path) { openSavedGame(std::filesystem::path(path)); }
     void requestSidebar(bool expanded) { settings_.sidebarExpanded = expanded; }
     void requestPlugins(const std::vector<std::string>& ids) {  // fuer Screenshots: Plugins aktivieren
@@ -84,6 +92,34 @@ public:
         } else {
             trainTab_ = 1;
             startOpeningDrill(static_cast<size_t>(opening));
+        }
+    }
+    // Fuer Screenshots: 0 Uebersicht, 1 Rush, 2 Serie, 3 bewertet, 4 beruehmte Partie, 5 Koordinaten (laufend),
+    // 6 Solo, 7 Editor, 8 Schachuhr (laufend), 9 Endspiel, 10 Koordinaten benennen
+    void requestPractice(int what) {
+        mode_ = Mode::Practice;
+        practice_ = PracticeSession{};
+        if (what >= 11 && what <= 16) practiceCat_ = what - 11;  // 11..16: Unterseite einer Kategorie
+        switch (what) {
+            case 1: startRush(PracticeKind::Rush, 0); break;
+            case 2: startRush(PracticeKind::Streak, 0); break;
+            case 3: startRush(PracticeKind::Rated, 0); break;
+            case 4: startMasterGame(0); break;
+            case 5: case 10:
+                practice_.kind = PracticeKind::Coordinates;
+                practice_.nameMode = what == 10;
+                startCoordinates();
+                break;
+            case 6: practice_.kind = PracticeKind::Solo; startSolo(true); break;
+            case 7: openEditor(game_.position()); break;
+            case 8:
+                practice_.kind = PracticeKind::Clock;
+                resetChessClock();
+                practice_.clockRunning = 1;
+                practice_.clockLast = std::chrono::steady_clock::now();
+                break;
+            case 9: startEndgame(0); break;
+            default: break;
         }
     }
     void requestBoardTheme(int i) { settings_.boardTheme = i, applyTheme(); }
@@ -106,6 +142,28 @@ public:
                                                                            : AssistSettings::standard();
         settings_.darkTheme = dark;
         settings_.sidebarExpanded = sidebar;
+    }
+    // Fuer Tests: im WLAN sichtbar werden (Name optional) und sofort eine Browser-Einladung oeffnen
+    void requestLan(const std::string& name, bool invite, bool guestWhite = false) {
+        lanLoad();
+        if (!name.empty()) {
+            lanName_ = name;
+            std::snprintf(lanNameBuf_, sizeof(lanNameBuf_), "%s", name.c_str());
+        }
+        lanEnsureStarted();
+        lan_.setName(lanName_);
+        mode_ = Mode::Lan;
+        lanView_ = 1;
+        if (invite && lan_.running())
+            lanHostGame(net::LanService::randomCode(6), net::LanService::randomCode(16), "", guestWhite ? Color::White : Color::Black, "Gast", "",
+                        TimeControl::minutes(5, 0), true);
+    }
+    std::string lanInviteUrl() const { return lan_.inviteUrl(); }
+    void requestSecretAutoPick() { secretAutoPick_ = true; }  // Tests: eigene geheime Auswahl zufaellig
+    // Fuer Tests: den Spieler mit diesem Namen herausfordern, sobald er auftaucht / Herausforderungen sofort annehmen
+    void requestLanAuto(const std::string& challengeName, bool autoAccept) {
+        lanAutoChallenge_ = challengeName;
+        lanAutoAccept_ = autoAccept;
     }
     bool busy() const { return botThinking() || analysisRunning() || hintRunning(); }
     // Handy/Android: App geht in den Hintergrund -> laufende Partie und Einstellungen sichern
@@ -172,6 +230,8 @@ private:
     bool iconTab(const char* glyph, const char* label, bool active, float width);
     // Analyse-Bericht (analysis_panel.cpp)
     void drawEvalGraph(float height);
+    void drawCoachCard();                     // angezeigter Zug in Worten + Legende der Pfeile
+    ImU32 coachArrowColor(int kind) const;    // 0 dein Zug, 1 besser, 2 Drohung danach
     void drawPreviewBanner(ImVec2 min, ImVec2 max);
     void startPreview(const Position& base, std::vector<Move> moves, std::string title);
     void setPreviewIndex(int index);
@@ -251,6 +311,10 @@ private:
         bool flashGood = true;
         double flashUntil = 0;
         std::string feedback;
+        int bank = -1;        // Aufgabe aus der eingebauten Sammlung (Ueben)
+        int master = -1;      // beruehmte Partie zum Mitraten (Ueben)
+        bool practice = false;  // gehoert zu einer Uebung (Puzzle Rush, Serie, Fehler nachspielen ...)
+        bool strict = false;  // ein falscher Zug beendet die Aufgabe (Rush, Serie, bewertet)
     };
     void panelTraining();
     void loadTraining();
@@ -261,7 +325,7 @@ private:
     void drillMove(const Move& m);
     void tickDrill();
     void drawDrillBoard();
-    bool drillActive() const { return mode_ == Mode::Training && drill_.has_value(); }
+    bool drillActive() const { return (mode_ == Mode::Training || mode_ == Mode::Practice) && drill_.has_value(); }
     TrainingData training_;
     std::optional<Drill> drill_;
     int trainTab_ = 0;
@@ -336,12 +400,190 @@ private:
     float bandH_ = 124;  // Hoehe des letzten Kopfbands (die Startseite setzt die Serie hinein)      // Handy-Layout (schmales Hochformat), jedes Bild neu bestimmt
     bool moreOpen_ = false;    // Handy: Menue "Mehr" der unteren Leiste offen
     float touchScrollY_ = 0;   // Handy: Wischen zum Scrollen
+    struct TouchScroll {       // je scrollbarem Fenster: Ziehen und Nachgleiten (Schwung)
+        bool scrolling = false;
+        float anchorMouse = 0, anchorScroll = 0;  // Fingerposition / Scrollstand beim Losgehen
+        float pos = 0, vel = 0;                   // Nachgleiten: Position und Tempo (px/s)
+        bool flinging = false;
+    };
+    std::map<unsigned, TouchScroll> touchScrolls_;
+    unsigned touchOwner_ = 0;  // Fenster, das den aktuellen Wisch bekommt (innerstes zuerst)
     int openingSide_ = 0;                           // 0 alle, 1 fuer Weiss, 2 fuer Schwarz, 3 geuebt
     // --- Startseite (home_panel.cpp) -----------------------------------------------------------
     void drawHome();
+    void drawHomeSimple();  // drei Wege: Gegen Bots, Mehrspieler, Ueben (+ Weiterspielen)
+    float gameOptionsRow(float x0, float W, float y, int& tc, int& color);  // Bedenkzeit, Farbe, aktive Mods
+    void homePlayButtons(float x, float y, float w, float h, float fontSize);  // Startseite: Bots, Mehrspieler, Ueben
+    // "Neue Partie": dorthin, wo man den Gegner waehlt (gleicher Weg wie die laufende Partie)
+    void newGameChoice() {
+        if (lanActive()) mode_ = Mode::Lan;
+        else if (bot_) mode_ = Mode::Bots;
+        else {  // zu zweit am Brett
+            mode_ = Mode::Lan;
+            lanView_ = 0;
+        }
+    }
+    int lanView_ = 0;       // Mehrspieler-Seite: 0 Auswahl (Geraet / WLAN), 1 WLAN
+    bool botEditOpen_ = false;  // Bots-Seite: Anpassen-Ansicht offen
+    int practiceCat_ = -1;      // Ueben: -1 Uebersicht, sonst Kategorie (Unterseite)
+    bool themePending_ = true;  // Farben beim naechsten Bild neu setzen (siehe applyTheme)
     std::filesystem::path homeLastPath_;
     std::optional<Position> homeLastPos_;
     void drawEloCurve(float height, float width = 0);
+
+    // --- Ueben (practice_panel.cpp) ------------------------------------------------------
+    // Puzzle Rush, Puzzle-Serie, bewertete Aufgaben, Fehler einer Partie nachspielen, beruehmte Partien,
+    // Koordinaten-Training, Solo-Schach, Brett-Editor, Schachuhr, Endspiele, Erfolge
+    enum class PracticeKind { None, Rush, Streak, Rated, Retry, Master, Coordinates, Solo, Editor, Clock };
+    struct PracticeSession {
+        PracticeKind kind = PracticeKind::None;
+        int rushMode = 0;       // 0: 3 Minuten, 1: 5 Minuten, 2: ohne Zeit (drei Fehler)
+        double endsAt = 0;      // Zeitlimit (ImGui-Zeit), 0 = keins
+        double nextAt = 0;      // naechste Aufgabe automatisch ab diesem Zeitpunkt
+        int solved = 0, misses = 0;
+        bool over = false, newBest = false;
+        std::vector<int> used;  // schon gestellte Aufgaben der Sammlung
+        std::vector<std::pair<int, bool>> history;  // Aufgabe, geloest?
+        int lastDelta = 0;      // bewertete Aufgaben: letzte Aenderung
+        std::vector<Puzzle> retry;  // Fehler einer Partie
+        int retryIndex = 0;
+        // Koordinaten
+        bool nameMode = false, asBlack = false, running = false;
+        Square target = NoSquare, flashSquare = NoSquare;
+        bool flashGood = true;
+        double flashUntil = 0;
+        std::vector<Square> choices;  // Feld benennen: vier Antworten
+        // Solo-Schach
+        int soloPieces = 5;
+        std::optional<Position> solo, soloStart;
+        // Brett-Editor
+        std::optional<Position> editor;
+        int editorTool = 0;  // 0 Radierer, 1..6 weisse, 7..12 schwarze Figuren
+        // Schachuhr
+        int clockMinutes = 5, clockInc = 3;
+        long long clockMs[2] = {0, 0};
+        int clockRunning = -1;  // -1 angehalten, 0 oben, 1 unten
+        int clockPaused = -1;   // Pause: wer vorher dran war
+        int clockMoves[2] = {0, 0};
+        std::chrono::steady_clock::time_point clockLast;
+    };
+    bool practiceActive() const { return mode_ == Mode::Practice && practice_.kind != PracticeKind::None; }
+    void pagePractice();
+    void panelPractice();
+    void drawPracticeBoard();
+    void tickPractice();
+    void startRush(PracticeKind kind, int rushMode);
+    void nextPracticePuzzle();
+    bool startBankPuzzle(int index, bool strict);
+    void finishPracticePuzzle(bool solved);
+    void endPracticeRun();
+    void startRetry();
+    void startMasterGame(size_t index);
+    void startEndgame(size_t index);
+    void startCoordinates();
+    void nextCoordinate();
+    void startSolo(bool fresh);
+    void openEditor(const Position& from);
+    void resetChessClock();
+    void drawCoordinates();
+    void drawSolo();
+    void drawEditor();
+    void drawChessClock();
+    void checkAchievements(bool announce);
+    int practiceValue(const std::string& key, int fallback = 0) const;
+    void setPracticeValue(const std::string& key, int value);
+    PracticeSession practice_;
+    std::mt19937 practiceRng_{std::random_device{}()};
+    int endgameLesson_ = -1, endgameGen_ = -1;  // laufende Endspiel-Uebung (im Bereich Spielen)
+    int oddsChoice_ = 0;          // Vorgabe gegen Bots: 0 keine, 1 Bauer, 2 Springer, 3 Turm, 4 Dame
+    bool oddsBotGives_ = true;    // wer die Figur abgibt
+    bool oddsGame_ = false;       // laufende Partie mit Vorgabe (ungewertet)
+    double achievementsCheckedAt_ = -100;
+
+    // --- Geheime Auswahl vor dem ersten Zug (secret_pick.cpp) ------------------------------
+    // Plugins mit rules.secret_pick (z. B. "Geheime Dame"): jede Seite waehlt verdeckt eigene Figuren aus.
+    struct SecretPickPhase {
+        bool active = false;
+        std::vector<Color> queue;          // Menschen, die noch waehlen (Reihenfolge)
+        std::vector<Square> chosen;        // Auswahl des aktuellen Spielers
+        std::vector<Square> done;          // fertige Auswahl aller Seiten
+        bool handover = false;             // zu zweit: Geraet weitergeben, bevor der Naechste waehlt
+        bool remoteWaiting = false;        // WLAN-Gastgeber: der Gast waehlt noch (auf seinem Geraet)
+        bool sent = false;                 // WLAN-Gast: Auswahl ist zum Gastgeber unterwegs
+    };
+    bool secretGame() const { return game_.variant().secretPick.count > 0; }
+    void beginSecretPick();            // nach dem Aufbau einer neuen Partie
+    bool lanReceivePick(const std::string& csv);  // WLAN-Gastgeber: Auswahl des Gastes uebernehmen
+    void finishSecretPick();
+    void randomSecretPick(Color side, std::vector<Square>& out);
+    bool secretPickBoardClick();       // Klick aufs Brett waehrend der Auswahl
+    void drawSecretMarks();            // Auswahl bzw. eigene getarnte Figuren markieren
+    void secretPickPanel();            // Erklaerung und Knoepfe ueber der Zugliste
+    std::optional<Color> secretViewer() const;  // wessen getarnte Figuren gezeigt werden duerfen
+    SecretPickPhase pick_;
+    bool secretAutoPick_ = false;
+
+    // --- Spielen im WLAN (lan_panel.cpp) -------------------------------------------------
+    // Gastgeber (wir laden ein / fordern heraus): Regeln, Plugins und Uhr liegen hier, der Gast bekommt den Stand.
+    // Gast (wir wurden herausgefordert): die Partie hier ist ein Spiegel des Gastgebers.
+    struct LanFriend {
+        std::string id, name;
+    };
+    struct LanGame {
+        int role = 0;  // 0 keine, 1 Gastgeber, 2 Gast
+        Color remote = Color::Black;  // Farbe des Gegners
+        std::string peerName, peerId, gid;
+        bool browserGuest = false;     // Gast spielt im Browser
+        bool guestJoined = false;      // Gast hat die Einladung geoeffnet
+        std::string drawFrom;          // "w"/"b": wer gerade Remis anbietet
+        bool rematchAsked = false;     // Gegner moechte eine Revanche
+        std::vector<std::string> plugins;  // Plugins des Gastgebers (Gast: muessen hier installiert sein)
+        Variant variant;               // Gast: Variante zum Neuaufbau
+        TimeControl tc;
+        std::string lastPublished;
+        double publishedAt = -100;
+        double localMoveAt = 0;        // Gast: eigener Zug, Bestaetigung steht noch aus
+        bool lost = false;
+    };
+    bool lanActive() const { return lanGame_.role != 0; }
+    // Laeuft gerade eine Partie, zu der man zurueckkehren kann?
+    bool gameInProgress() const { return (game_.ply() > 0 && !game_.outcome().over()) || lanActive() || pick_.active; }
+    bool lanRemoteToMove() const { return lanActive() && game_.position().sideToMove() == lanGame_.remote; }
+    void lanEnsureStarted();
+    void lanLoad();
+    void lanSave();
+    void lanTick();                    // jedes Bild: Ereignisse abholen, Stand veroeffentlichen
+    void lanHandle(const net::LanEvent& e);
+    void lanHostGame(const std::string& code, const std::string& token, const std::string& reservedFor,
+                     Color guestColor, const std::string& peerName, const std::string& peerId, TimeControl tc,
+                     bool browser);
+    void lanRematch();
+    void lanEnd();                     // laufende WLAN-Partie verlassen (Gastgeber: Einladung schliessen)
+    std::string lanStateJson(bool forApp) const;
+    void lanApplyRemote(const std::string& json);
+    void lanAfterLocalMove();
+    bool lanResign();                  // true = erledigt (WLAN-Partie)
+    bool lanOfferDraw();
+    void pageLan();
+    void lanGamePanel();               // im Bereich Spielen ueber der Zugliste
+    void lanInviteBlock(float maxQr);  // QR-Code, Link, Kopieren, Schliessen
+    bool lanWaitingForGuest() const { return lanGame_.role == 1 && lanGame_.browserGuest && !lanGame_.guestJoined; }
+    void drawLanInbox();               // Anfragen und Herausforderungen, ueber allem
+    void drawQr(ImDrawList* dl, ImVec2 at, float size, const std::string& text);
+    bool lanIsFriend(const std::string& id) const;
+    net::LanService lan_;
+    std::string lanId_, lanName_;
+    std::vector<LanFriend> lanFriends_;
+    std::vector<net::LanEvent> lanInbox_;  // offene Anfragen/Herausforderungen
+    LanGame lanGame_;
+    bool lanLoaded_ = false, lanStarting_ = false;
+    int lanTc_ = 4;        // Index in kTimePresets
+    int lanColor_ = 2;     // 0 Weiss, 1 Schwarz, 2 Zufall
+    char lanNameBuf_[48] = {};
+    net::QrCode lanQr_;
+    std::string lanQrText_;
+    std::string lanAutoChallenge_;  // Tests
+    bool lanAutoAccept_ = false;
 
     // --- Weiteres -----------------------------------------------------------------------
     void createOwnBot();

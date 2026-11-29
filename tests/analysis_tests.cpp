@@ -17,14 +17,18 @@ TEST_CASE(analysis_flags_fools_mate_blunder) {
     BuiltinEngine e;
     SearchLimits lim;
     lim.depth = 3;
-    int progressCalls = 0;
-    const GameAnalysis a = analyseGame(g, e, lim, {}, [&](int, int total) {
+    int progressCalls = 0, lastDone = 0, lastTotal = 0;
+    const GameAnalysis a = analyseGame(g, e, lim, {}, [&](int done, int total) {
         ++progressCalls;
-        CHECK_EQ(total, 5);
+        CHECK(total >= 5);           // jede Stellung, dazu evtl. Nachrechnungen
+        CHECK(done >= lastDone);     // der Balken laeuft nie rueckwaerts
+        lastDone = done;
+        lastTotal = total;
     });
     CHECK(a.ok);
     CHECK_EQ(a.moves.size(), size_t{4});
-    CHECK_EQ(progressCalls, 5);
+    CHECK(progressCalls >= 5);
+    CHECK_EQ(lastDone, lastTotal);   // am Ende voll
 
     // 2. g4?? erlaubt Matt in 1
     CHECK(a.moves[2].quality == MoveQuality::Blunder);

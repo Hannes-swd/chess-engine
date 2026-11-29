@@ -79,8 +79,11 @@ struct GameAnalysis {
 using AnalysisProgress = std::function<void(int done, int total)>;
 
 // Bewertet jede Stellung der Partie (zwei beste Zuege) und klassifiziert und erklaert jeden Zug.
+// fromMoverView: jeden Zug so bewerten, wie ihn der Ziehende sehen konnte – getarnte Figuren des Gegners
+// (PieceType::looksLike, z. B. "Geheime Dame") gelten dann als das, wonach sie aussehen. Kostet doppelt so viel Zeit.
 GameAnalysis analyseGame(const Game& game, Engine& engine, const SearchLimits& limits,
-                         const QualityThresholds& thresholds = {}, const AnalysisProgress& progress = {});
+                         const QualityThresholds& thresholds = {}, const AnalysisProgress& progress = {},
+                         bool fromMoverView = false);
 
 // Gewinnchance in % aus Sicht der Seite, zu der die Bewertung gehoert (Lichess-Formel).
 double winChance(const Score& s);

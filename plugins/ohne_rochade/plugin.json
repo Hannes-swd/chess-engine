@@ -1,0 +1,9 @@
+{
+  "name": "Ohne Rochade",
+  "description": "Normales Schach, nur die Rochade ist verboten. Der König muss sich anders in Sicherheit bringen – gut für das Verständnis von Königssicherheit.",
+  "name_en": "No Castling",
+  "description_en": "Normal chess, but castling is not allowed. The king has to find safety another way – good for understanding king safety.",
+  "color": "#5B6C8F",
+  "author": "ChessEngine",
+  "version": "1.0"
+}

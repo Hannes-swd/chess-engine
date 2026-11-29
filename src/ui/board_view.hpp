@@ -68,6 +68,10 @@ public:
     // Rechteck des zuletzt gezeichneten Bretts (fuer Overlays darueber).
     ImVec2 boardMin() const { return min_; }
     ImVec2 boardMax() const { return max_; }
+    // Feld unter einem Bildschirmpunkt (NoSquare ausserhalb) und Ecke eines Feldes - fuer eigene Uebungen
+    Square squareAtScreen(const Position& pos, ImVec2 p) const { return squareAt(pos, p); }
+    ImVec2 squareScreenMin(const Position& pos, Square s) const { return squareMin(pos, s); }
+    float cellSize() const { return cell_; }
 
     // Einzelne Figur zeichnen (auch fuer Umwandlungsauswahl und Panels).
     static void drawPiece(ImDrawList* dl, const Theme& theme, const PieceType& type, Color color, ImVec2 center,

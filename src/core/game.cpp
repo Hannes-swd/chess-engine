@@ -76,6 +76,15 @@ void Game::reset() {
     declared_.reset();
 }
 
+bool Game::replaceStart(const Position& pos) {
+    if (!moves_.empty()) return false;
+    start_ = pos;
+    current_ = pos;
+    keys_.clear();
+    keys_.push_back(current_.repetitionKey());
+    return true;
+}
+
 std::vector<Move> Game::legalMoves() const {
     std::vector<Move> moves = current_.legalMoves();
     for (const auto& e : variant_.hooks.filterMoves.entries()) e.fn(current_, moves);

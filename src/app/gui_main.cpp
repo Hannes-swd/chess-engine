@@ -98,11 +98,18 @@ int main(int argc, char** argv) {
     bool demoAnalyse = false, light = false, dark = false;
     int tab = -1, view = -1, botProfile = -1;
     std::string marks, select, openFile, pluginList;
-    int drill = -2, boardTheme = -1, pieceSet = -1, lang = -1;
+    int drill = -2, boardTheme = -1, pieceSet = -1, lang = -1, practice = -1;
     float scroll = 0;  // Screenshots: ganze Seiten so weit nach unten scrollen
     bool phone = false;  // Hochformat wie auf dem Handy (--phone am PC zum Testen)
+    int sizeW = 0, sizeH = 0;
+    bool newBot = false;
     bool hint = false, editor = false, compact = false;
     int timePreset = -1, assists = -1, previewSteps = -1;
+    std::string lanName, lanUrlFile;  // Tests: im WLAN sichtbar unter diesem Namen, Einladungslink in Datei
+    bool lanInvite = false, lanGuestWhite = false, sandboxOnly = false, lanAccept = false;
+    std::string lanChallenge;
+    bool secretRandom = false;
+    int shotFrames = 0;  // Screenshot fruehestens nach so vielen Bildern (WLAN-Tests brauchen ein paar Sekunden)
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--screenshot" && i + 1 < argc) screenshot = argv[++i];
@@ -118,17 +125,29 @@ int main(int argc, char** argv) {
         else if (a == "--hint") hint = true;
         else if (a == "--time" && i + 1 < argc) timePreset = std::atoi(argv[++i]);
         else if (a == "--edit") editor = true;
+        else if (a == "--new-bot") newBot = true;
         else if (a == "--assist" && i + 1 < argc) assists = std::atoi(argv[++i]);
         else if (a == "--compact") compact = true;
         else if (a == "--preview" && i + 1 < argc) previewSteps = std::atoi(argv[++i]);
         else if (a == "--open" && i + 1 < argc) openFile = argv[++i];
         else if (a == "--plugins" && i + 1 < argc) pluginList = argv[++i];
         else if (a == "--drill" && i + 1 < argc) drill = std::atoi(argv[++i]);
+        else if (a == "--practice" && i + 1 < argc) practice = std::atoi(argv[++i]);
         else if (a == "--board" && i + 1 < argc) boardTheme = std::atoi(argv[++i]);
         else if (a == "--pieces" && i + 1 < argc) pieceSet = std::atoi(argv[++i]);
         else if (a == "--lang" && i + 1 < argc) lang = std::string(argv[++i]) == "en" ? 1 : 0;
         else if (a == "--scroll" && i + 1 < argc) scroll = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--phone") phone = true;
+        else if (a == "--size" && i + 1 < argc) { const std::string v = argv[++i]; const size_t xpos = v.find('x'); sizeW = std::atoi(v.c_str()); sizeH = xpos == std::string::npos ? 0 : std::atoi(v.c_str() + xpos + 1); }  // Tests: Fenstergroesse
+        else if (a == "--lan" && i + 1 < argc) lanName = argv[++i];
+        else if (a == "--lan-invite") lanInvite = true;
+        else if (a == "--lan-guest-white") lanGuestWhite = true;
+        else if (a == "--lan-challenge" && i + 1 < argc) lanChallenge = argv[++i];
+        else if (a == "--lan-accept") lanAccept = true;
+        else if (a == "--secret-random") secretRandom = true;
+        else if (a == "--screenshot-frames" && i + 1 < argc) shotFrames = std::atoi(argv[++i]);
+        else if (a == "--lan-url-file" && i + 1 < argc) lanUrlFile = argv[++i];
+        else if (a == "--sandbox") sandboxOnly = true;
     }
 #ifdef __ANDROID__
     phone = true;
@@ -165,7 +184,7 @@ int main(int argc, char** argv) {
 #else
     const float scale = std::max(1.0f, ImGui_ImplSDL2_GetContentScaleForDisplay(0));
     // --phone: schmales Hochformat-Fenster (wie ein Handy mit 412 x 900 dp), sonst Desktop
-    const int winW = phone ? 412 : 1440, winH = phone ? 900 : 880;
+    const int winW = sizeW > 0 ? sizeW : phone ? 412 : 1440, winH = sizeH > 0 ? sizeH : phone ? 900 : 880;
     SDL_Window* window = SDL_CreateWindow("ChessEngine", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           static_cast<int>(winW * scale), static_cast<int>(winH * scale),
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
@@ -204,9 +223,10 @@ int main(int argc, char** argv) {
     ImGui_ImplSDLRenderer2_Init(renderer);
 
     {
-        chess::ui::GuiApp app(theme, screenshot != nullptr);
+        chess::ui::GuiApp app(theme, screenshot != nullptr || sandboxOnly);
         app.setRenderer(renderer);
         if (screenshot) app.setSandbox(true);  // Testlaeufe duerfen nichts speichern (Elo, Partien, Einstellungen)
+        if (sandboxOnly) app.setSandbox(true);  // Tests von Hand: nichts speichern, aber normal weiterlaufen
         if (light) app.overrideTheme(false);
         if (dark) app.overrideTheme(true);
         if (compact) app.requestSidebar(false);
@@ -214,12 +234,9 @@ int main(int argc, char** argv) {
         if (assists >= 0) app.overrideAssists(assists);
         if (botProfile >= 0) app.requestBotGame(botProfile, timePreset);
         if (editor) app.requestEditorOpen();
-        if (!demoMoves.empty() || demoAnalyse) app.demo(demoMoves, demoAnalyse);
-        if (!marks.empty() || !select.empty() || hint) app.demoMarks(marks, select, hint);
-        if (boardTheme >= 0) app.requestBoardTheme(boardTheme);
-        if (pieceSet >= 0) app.requestPieceSet(pieceSet);
-        if (lang >= 0) app.requestLanguage(lang);
-        if (scroll > 0) app.requestScroll(scroll);
+        if (newBot) app.requestNewBot();
+        if (secretRandom) app.requestSecretAutoPick();
+        // Plugins zuerst: WLAN-Partie und --moves laufen dann schon mit ihnen
         if (!pluginList.empty()) {
             std::vector<std::string> ids;
             size_t start = 0;
@@ -232,9 +249,19 @@ int main(int argc, char** argv) {
             }
             app.requestPlugins(ids);
         }
+        if (!lanName.empty() || lanInvite) app.requestLan(lanName, lanInvite, lanGuestWhite);  // vor --moves: Zuege gehen in die WLAN-Partie
+        if (!lanChallenge.empty() || lanAccept) app.requestLanAuto(lanChallenge, lanAccept);
+        if (!demoMoves.empty() || demoAnalyse) app.demo(demoMoves, demoAnalyse);
+        if (!marks.empty() || !select.empty() || hint) app.demoMarks(marks, select, hint);
+        if (boardTheme >= 0) app.requestBoardTheme(boardTheme);
+        if (pieceSet >= 0) app.requestPieceSet(pieceSet);
+        if (lang >= 0) app.requestLanguage(lang);
+        if (scroll > 0) app.requestScroll(scroll);
         if (!openFile.empty()) app.requestOpen(openFile);
         if (tab >= 0) app.requestTab(tab);
         if (drill > -2) app.requestDrill(drill);
+    if (practice >= 0) app.requestPractice(practice);
+        bool lanUrlWritten = false;
         if (view >= 0) app.requestView(view);
         int frameCount = 0;
         bool running = true;
@@ -266,6 +293,10 @@ int main(int argc, char** argv) {
             ImGui_ImplSDL2_NewFrame();
             ImGui::NewFrame();
             app.frame();
+            if (!lanUrlFile.empty() && !lanUrlWritten && !app.lanInviteUrl().empty()) {
+                std::ofstream(lanUrlFile) << app.lanInviteUrl();
+                lanUrlWritten = true;
+            }
             ImGui::Render();
 
             SDL_RenderSetScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
@@ -277,7 +308,7 @@ int main(int argc, char** argv) {
 
             // Screenshot, sobald Bot/Analyse fertig sind (spaetestens nach ~20 s)
             ++frameCount;
-            if (screenshot && frameCount > 90 && (!app.busy() || frameCount > 1200)) {
+            if (screenshot && frameCount > std::max(90, shotFrames) && (!app.busy() || frameCount > std::max(1200, shotFrames))) {
                 int w = 0, h = 0;
                 SDL_GetRendererOutputSize(renderer, &w, &h);
                 SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);

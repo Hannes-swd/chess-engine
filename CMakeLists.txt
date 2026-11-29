@@ -46,6 +46,7 @@ add_library(chess_engine STATIC
     src/engine/bot.cpp
     src/engine/rating.cpp
     src/engine/training.cpp
+    src/engine/practice.cpp
     src/analysis/analysis.cpp
     src/app/environment.cpp
 )
@@ -60,6 +61,21 @@ list(REMOVE_ITEM LUA_SOURCES ${CMAKE_SOURCE_DIR}/third_party/lua/src/lua.c ${CMA
 add_library(lua STATIC ${LUA_SOURCES})
 target_include_directories(lua PUBLIC third_party/lua/src)
 set_target_properties(lua PROPERTIES LINKER_LANGUAGE C)
+
+# Spielen im WLAN: Sockets, kleiner HTTP-Server, Suche per UDP-Rundruf, QR-Code, Browser-Seite
+add_library(chess_net STATIC
+    src/net/socket.cpp
+    src/net/lan.cpp
+    src/net/qr.cpp
+    src/net/web_page.cpp
+)
+target_include_directories(chess_net PUBLIC src)
+if(WIN32)
+    target_link_libraries(chess_net PUBLIC ws2_32 iphlpapi)
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries(chess_net PUBLIC Threads::Threads)
+chess_warnings(chess_net)
 
 add_library(chess_plugins STATIC src/plugins/lua_plugin.cpp)
 target_link_libraries(chess_plugins PUBLIC chess_engine lua)
@@ -77,6 +93,11 @@ add_custom_command(TARGET chessengine_cli POST_BUILD
 add_executable(chessengine_uci src/app/uci_main.cpp)
 target_link_libraries(chessengine_uci PRIVATE chess_engine)
 chess_warnings(chessengine_uci)
+
+# Werkzeug: erzeugt die eingebaute Aufgaben-Sammlung mit Stockfish (src/core/puzzle_bank.inc)
+add_executable(puzzle_gen tools/puzzle_gen.cpp)
+target_link_libraries(puzzle_gen PRIVATE chess_engine)
+target_include_directories(puzzle_gen PRIVATE ${CMAKE_SOURCE_DIR}/src)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -131,16 +152,20 @@ if(CHESS_BUILD_GUI)
         src/ui/pages.cpp
         src/ui/viz.cpp
         src/ui/phone.cpp
+        src/ui/practice_panel.cpp
+        src/ui/lan_panel.cpp
+        src/ui/secret_pick.cpp
+        src/ui/simple_flow.cpp
     )
     if(ANDROID)
         # Android: das Programm ist libmain.so, gestartet von SDLActivity (android/app)
         add_library(main SHARED ${CHESS_GUI_SOURCES})
-        target_link_libraries(main PRIVATE chess_plugins imgui ${CHESS_SDL} android log jnigraphics)
+        target_link_libraries(main PRIVATE chess_plugins chess_net imgui ${CHESS_SDL} android log jnigraphics)
         chess_warnings(main)
         return()  # Rest (Kopieren, Tests, Paket) betrifft nur den PC
     endif()
     add_executable(chessengine_gui WIN32 ${CHESS_GUI_SOURCES})
-    target_link_libraries(chessengine_gui PRIVATE chess_plugins imgui SDL2::SDL2main SDL2::SDL2-static windowscodecs ole32)
+    target_link_libraries(chessengine_gui PRIVATE chess_plugins chess_net imgui SDL2::SDL2main SDL2::SDL2-static windowscodecs ole32)
     chess_warnings(chessengine_gui)
     add_custom_command(TARGET chessengine_gui POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E rm -rf $<TARGET_FILE_DIR:chessengine_gui>/bots
@@ -181,8 +206,10 @@ add_executable(chess_tests
     tests/rating_tests.cpp
     tests/plugin_tests.cpp
     tests/training_tests.cpp
+    tests/practice_tests.cpp
+    tests/net_tests.cpp
 )
-target_link_libraries(chess_tests PRIVATE chess_plugins)
+target_link_libraries(chess_tests PRIVATE chess_plugins chess_net)
 chess_warnings(chess_tests)
 target_compile_definitions(chess_tests PRIVATE
     CHESS_UCI_EXE="$<TARGET_FILE:chessengine_uci>"

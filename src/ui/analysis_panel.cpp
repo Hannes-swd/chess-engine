@@ -91,6 +91,112 @@ void GuiApp::drawPreviewBanner(ImVec2 min, ImVec2 max) {
 }
 
 // ===========================================================================
+// Coach: der angezeigte Zug in Worten, passend zu den Pfeilen auf dem Brett
+// ===========================================================================
+
+// Farben der Erklaer-Pfeile: 0 dein Zug (Fehler), 1 besser, 2 was der Gegner jetzt droht
+ImU32 GuiApp::coachArrowColor(int kind) const {
+    const Palette& c = theme_.p();
+    switch (kind) {
+        case 0: return Theme::u32(c.qBlunder, 0.85f);
+        case 1: return Theme::u32(c.qBest, 0.90f);
+        default: return Theme::u32(BoardView::annotationColor(2), 0.85f);
+    }
+}
+
+void GuiApp::drawCoachCard() {
+    const Palette& c = theme_.p();
+    const float s = theme_.scale;
+    const int idx = viewPly() - 1;
+    const MoveReview* r = reviewFor(idx);
+    if (!r) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(c.textMuted, "%s", tr("Klick in die Kurve oder blättere mit ← → durch die Züge. Hier steht dann, was der Zug bewirkt."));
+        ImGui::PopTextWrapPos();
+        return;
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* f = ImGui::GetFont();
+    ImFont* sf = theme_.strong ? theme_.strong : f;
+    ImFont* hf = theme_.heading ? theme_.heading : sf;
+    const bool en = language() == Language::English && !r->headlineEn.empty();
+    const bool error = isError(r->quality);
+    const ImVec4 qc = theme_.quality(r->quality);
+    const float w = ImGui::GetContentRegionAvail().x, pad = 12 * s, inner = w - 2 * pad - 6 * s;
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+
+    // Inhalt: Kategorie in Worten, Zug, Erklaerung, Pfeil-Legende, Gewinnchance
+    const std::string kind = tr(qualityName(r->quality));
+    const std::string move = figurine(moveLabel(idx));
+    const std::string text = en && !r->explanationEn.empty() ? r->explanationEn : r->explanation;
+    struct Row {
+        ImU32 col;
+        std::string label;
+    };
+    std::vector<Row> rows;
+    if (error) {
+        rows.push_back({coachArrowColor(0), std::string(tr("Gespielt: ")) + figurine(r->san)});
+        if (r->best.valid() && !r->bestSan.empty()) rows.push_back({coachArrowColor(1), std::string(tr("Besser war: ")) + figurine(r->bestSan)});
+    }
+    if (!r->threatLineSan.empty())
+        rows.push_back({coachArrowColor(2), std::string(error ? tr("Das droht jetzt: ") : tr("Danach kommt: ")) +
+                                                figurine(r->threatLineSan.front())});
+    const std::string chance = std::string(tr("Gewinnchance ")) + playerName(r->mover) + ": " + decimal(r->winBefore, 0) +
+                               " % → " + decimal(r->winAfter, 0) + " %";
+
+    const float textH = f->CalcTextSizeA(15 * s, FLT_MAX, inner, text.c_str()).y;
+    const float rowH = 24 * s;
+    const float h = pad + 30 * s + 8 * s + textH + 10 * s + rows.size() * rowH + 22 * s + pad;
+
+    // Karte mit farbigem Rand links in der Farbe der Kategorie
+    theme_.box(dl, p0, ImVec2(p0.x + w, p0.y + h), c.surface);
+    dl->AddRectFilled(ImVec2(p0.x, p0.y), ImVec2(p0.x + 6 * s, p0.y + h), Theme::u32(qc));
+    const float x = p0.x + 6 * s + pad;
+    float y = p0.y + pad;
+    // Kategorie als Schild mit Wort statt nur Zeichen
+    const float rad = 13 * s;
+    theme_.qualityBadge(dl, r->quality, ImVec2(x + rad, y + 15 * s), rad);
+    const ImVec2 ks = hf->CalcTextSizeA(20 * s, FLT_MAX, 0.0f, kind.c_str());
+    dl->AddText(hf, 20 * s, ImVec2(x + 2 * rad + 10 * s, y + 15 * s - ks.y * 0.5f), Theme::u32(qc), kind.c_str());
+    const ImVec2 ms = sf->CalcTextSizeA(16 * s, FLT_MAX, 0.0f, move.c_str());
+    dl->AddText(sf, 16 * s, ImVec2(p0.x + w - pad - ms.x, y + 15 * s - ms.y * 0.5f), Theme::u32(c.text), move.c_str());
+    y += 30 * s + 8 * s;
+    dl->AddText(f, 15 * s, ImVec2(x, y), Theme::u32(c.text), text.c_str(), nullptr, inner);
+    y += textH + 10 * s;
+    // Legende: kleiner Pfeil in der Farbe wie auf dem Brett
+    for (const Row& row : rows) {
+        const float my = y + rowH * 0.5f;
+        dl->AddLine(ImVec2(x, my), ImVec2(x + 18 * s, my), row.col, 4 * s);
+        dl->AddTriangleFilled(ImVec2(x + 26 * s, my), ImVec2(x + 16 * s, my - 6 * s), ImVec2(x + 16 * s, my + 6 * s), row.col);
+        dl->AddText(sf, 15 * s, ImVec2(x + 36 * s, my - 9 * s), Theme::u32(c.text), row.label.c_str());
+        y += rowH;
+    }
+    dl->AddText(f, 13.5f * s, ImVec2(x, y + 4 * s), Theme::u32(c.textMuted), chance.c_str());
+    ImGui::Dummy(ImVec2(w, h + 6 * s));
+
+    // Aktionen: Varianten auf dem Brett durchspielen
+    const bool wasBest = r->quality == MoveQuality::Best || r->quality == MoveQuality::Brilliant ||
+                         r->quality == MoveQuality::Great || r->quality == MoveQuality::Forced;
+    const std::string bestLabel = std::string(icon::replay) + tr("  Besseren Zug zeigen");
+    const std::string replyLabel = std::string(wasBest ? icon::forward : icon::threat) + "  " +
+                                   (wasBest ? tr("Fortsetzung zeigen") : tr("Antwort des Gegners"));
+    const float padX = 2 * ImGui::GetStyle().FramePadding.x;
+    if (!wasBest && !r->bestLine.empty()) {
+        if (primaryButton(bestLabel.c_str()))
+            startPreview(game_.positionAt(idx), r->bestLine, tr("Besser war ") + figurine(r->bestSan));
+        // zweiter Knopf daneben nur, wenn beide in die Breite passen
+        const float both = ImGui::CalcTextSize(bestLabel.c_str()).x + ImGui::CalcTextSize(replyLabel.c_str()).x + 2 * padX +
+                           ImGui::GetStyle().ItemSpacing.x;
+        if (both < w) ImGui::SameLine();
+    }
+    if (!r->threatLine.empty()) {
+        if (ImGui::Button(replyLabel.c_str()))
+            startPreview(game_.positionAt(idx + 1), r->threatLine,
+                         wasBest ? tr("Fortsetzung nach ") + figurine(r->san) : tr("Antwort auf ") + figurine(r->san));
+    }
+}
+
+// ===========================================================================
 // Bewertungskurve
 // ===========================================================================
 
@@ -260,6 +366,10 @@ void GuiApp::tabAnalysis() {
     if (analysisPly_ < n)
         ImGui::TextColored(c.qInaccuracy, tr("%d neue Züge seit der Analyse"), n - analysisPly_);
 
+    // --- Zug fuer Zug: der Coach, ganz oben (gehoert zu den Pfeilen auf dem Brett) ----------
+    drawCoachCard();
+    ImGui::Dummy(ImVec2(0, 6 * s));
+
     // --- Bewertungskurve --------------------------------------------------------
     drawEvalGraph(118 * s);
     // Darunter, auf derselben Zeitachse: Zug-Streifen, Material, Bedenkzeit
@@ -289,6 +399,14 @@ void GuiApp::tabAnalysis() {
         else
             info = std::to_string(keys.size()) + tr(" wichtige Momente – Leertaste springt zum nächsten");
         ImGui::TextColored(at >= 0 ? c.text : c.textMuted, "%s", info.c_str());
+        // Aus Fehlern lernen: die eigenen Fehler dieser Partie gleich nachspielen
+        if (usesStandardRules(game_)) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+            if (ImGui::Button((std::string(icon::replay) + tr("  Eigene Fehler dieser Partie üben")).c_str())) startRetry();
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", tr("Jede Stellung vor einem Fehler noch einmal: Findest du jetzt den besseren Zug?"));
+        }
     }
     {
         ImGui::PushFont(nullptr, 13.0f);
@@ -360,52 +478,8 @@ void GuiApp::tabAnalysis() {
     }
     ImGui::Dummy(ImVec2(0, 4 * s));
 
-    // --- Zug fuer Zug: der Coach ------------------------------------------------
-    const int idx = viewPly() - 1;
-    if (const MoveReview* r = reviewFor(idx)) {
-        const ImVec2 cp = ImGui::GetCursorScreenPos();
-        const float w = ImGui::GetContentRegionAvail().x;
-        const float rad = 15 * s;
-        theme_.qualityBadge(dl, r->quality, ImVec2(cp.x + rad, cp.y + rad), rad);
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 2 * rad + 10 * s, cp.y + 2 * s));
-        ImGui::PushFont(theme_.heading, 21.0f);
-        // Zug im Titel mit Figurensymbol, wie in der Zugliste
-        const bool en = language() == Language::English && !r->headlineEn.empty();
-        std::string headline = en ? r->headlineEn : r->headline;
-
-        if (const size_t at = headline.find(r->san); !r->san.empty() && at != std::string::npos)
-            headline.replace(at, r->san.size(), figurine(r->san));
-        ImGui::TextColored(theme_.quality(r->quality), "%s", headline.c_str());
-        ImGui::PopFont();
-        ImGui::SetCursorScreenPos(ImVec2(cp.x, cp.y + 2 * rad + 8 * s));
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
-        ImGui::TextUnformatted((en && !r->explanationEn.empty() ? r->explanationEn : r->explanation).c_str());
-        ImGui::PopTextWrapPos();
-        const Score white = r->mover == Color::White ? r->playedScore : r->playedScore.negated();
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled(tr("%s   Bewertung danach %s   Genauigkeit %s %%"), figurine(moveLabel(idx)).c_str(),
-                            white.toString().c_str(), decimal(r->accuracy, 0).c_str());
-        ImGui::PopTextWrapPos();
-
-        // Aktionen: Variante auf dem Brett durchspielen
-        const bool wasBest = r->quality == MoveQuality::Best || r->quality == MoveQuality::Brilliant ||
-                             r->quality == MoveQuality::Great || r->quality == MoveQuality::Forced;
-        if (!wasBest && !r->bestLine.empty()) {
-            if (primaryButton((std::string(icon::replay) + tr("  Besseren Zug zeigen")).c_str()))
-                startPreview(game_.positionAt(idx), r->bestLine, tr("Besser war ") + figurine(r->bestSan));
-            ImGui::SameLine();
-        }
-        if (!r->threatLine.empty()) {
-            const char* label = wasBest ? tr("Fortsetzung zeigen") : tr("Antwort des Gegners");
-            if (ImGui::Button((std::string(wasBest ? icon::forward : icon::threat) + "  " + label).c_str()))
-                startPreview(game_.positionAt(idx + 1), r->threatLine,
-                             wasBest ? tr("Fortsetzung nach ") + figurine(r->san) : tr("Antwort auf ") + figurine(r->san));
-        }
-    } else {
-        ImGui::TextDisabled("%s", tr("Klick in die Kurve oder blättere mit ← → durch die Züge."));
-    }
-
     // Navigation zwischen Zuegen und Fehlern
+    const int idx = viewPly() - 1;
     {
         auto findError = [&](int from, int dir) {
             for (int j = from + dir; j >= 0 && j < static_cast<int>(a.moves.size()); j += dir)

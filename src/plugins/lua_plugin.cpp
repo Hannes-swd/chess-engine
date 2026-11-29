@@ -379,6 +379,27 @@ struct LuaAccess {
         loading(L)->loadVariant_->standardEndRules = lua_toboolean(L, 1) != 0;
         return 0;
     }
+    // rules.secret_pick{ piece = "pawn", becomes = "geheime_dame", count = 2, text = "..." }
+    static int secretPick(lua_State* L) {
+        LuaPlugin* p = loading(L);
+        luaL_checktype(L, 1, LUA_TTABLE);
+        Variant::SecretPick sp;
+        auto str = [&](const char* key) {
+            lua_getfield(L, 1, key);
+            std::string v = lua_isstring(L, -1) ? lua_tostring(L, -1) : "";
+            lua_pop(L, 1);
+            return v;
+        };
+        sp.piece = str("piece");
+        sp.becomes = str("becomes");
+        sp.text = str("text");
+        sp.count = intField(L, 1, "count", 0, 1);
+        if (!p->loadRegistry_->findById(sp.piece) || !p->loadRegistry_->findById(sp.becomes))
+            return luaL_error(L, "secret_pick: piece und becomes muessen bekannte Figuren sein");
+        if (sp.count < 1 || sp.count > 16) return luaL_error(L, "secret_pick: count muss 1 bis 16 sein");
+        p->loadVariant_->secretPick = sp;
+        return 0;
+    }
     static int pieceIds(lua_State* L) {
         LuaPlugin* p = loading(L);
         lua_newtable(L);
@@ -434,6 +455,9 @@ struct LuaAccess {
         flag("pawn_like", t.pawnLike);
         flag("promotion", t.promotionTarget);
         flag("castles", t.castles);
+        str("looks_like", t.looksLike);  // Tarnung, z. B. "pawn"
+        if (!t.looksLike.empty() && !p->loadRegistry_->findById(t.looksLike))
+            luaL_error(L, "looks_like: unbekannte Figur '%s'", t.looksLike.c_str());
 
         // moves_like = "rook" oder {"rook", "knight"}: Zugmuster vorhandener Figuren uebernehmen
         lua_getfield(L, idx, "moves_like");
@@ -531,6 +555,7 @@ struct LuaAccess {
                                        {"add_piece", addPiece},
                                        {"edit_piece", editPiece},
                                        {"piece_ids", pieceIds},
+                                       {"secret_pick", secretPick},
                                        {nullptr, nullptr}};
         luaL_newlib(L, fns);
     }

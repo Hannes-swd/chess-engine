@@ -46,6 +46,111 @@ int dayNumber() { return static_cast<int>(std::time(nullptr) / (24 * 3600)); }
 
 }  // namespace
 
+// Einfache Startseite: drei grosse Wege – Gegen Bots, Mehrspieler, Ueben. Laeuft eine Partie, steht
+// "Weiterspielen" darueber. Alles andere (Partien, Statistik, Mods ...) liegt in der Navigation.
+void GuiApp::drawHomeSimple() {
+    const Palette& c = theme_.p();
+    const float s = theme_.scale;
+    if (ImGui::GetTime() - gamesScannedAt_ > 4.0) scanSavedGames();
+    ImFont* hf = theme_.heading ? theme_.heading : ImGui::GetFont();
+    ImFont* sf = theme_.strong ? theme_.strong : ImGui::GetFont();
+    ImFont* f = ImGui::GetFont();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    int streak = 0;  // Tage in Folge mit einer gespeicherten Partie
+    {
+        std::set<std::string> days;
+        for (const SavedGame& g : savedGames_) {
+            const std::string stem = g.path.stem().string();
+            if (stem.size() >= 10) days.insert(stem.substr(0, 10));
+        }
+        const int start = days.count(dayString(0)) ? 0 : 1;
+        while (days.count(dayString(start + streak))) ++streak;
+    }
+    std::string sub = "Elo " + std::to_string(player_.rating);
+    if (streak > 0) sub += ", " + std::to_string(streak) + (streak == 1 ? tr(" Tag in Folge") : tr(" Tage in Folge"));
+    PageFrame pf = pageHeader(tr("Willkommen zurück"), sub, 1100.0f);
+    const float gap = 16 * s;
+    float y = pf.y;
+
+    // Weiterspielen: laufende Partie oder die vom letzten Mal
+    if (gameInProgress() || !resumeText_.empty()) {
+        const float h = 64 * s;
+        const ImVec2 a(pf.x0, y), b(pf.x0 + pf.W, y + h);
+        ImGui::SetCursorScreenPos(a);
+        const bool clicked = ImGui::InvisibleButton("##resume", ImVec2(pf.W, h));
+        const bool hovered = ImGui::IsItemHovered();
+        theme_.box(dl, a, b, hovered ? c.highlight : c.accent, 2.0f);
+        Theme::glyphCentered(dl, theme_.body, 28 * s, ImVec2(a.x + 34 * s, a.y + h * 0.5f), Theme::u32(hovered ? c.highlightText : c.accentText), icon::start);
+        const std::string t1 = gameInProgress() ? std::string(tr("Weiterspielen")) : std::string(tr("Partie fortsetzen"));
+        const std::string t2 = gameInProgress() ? playerName(Color::White) + " – " + playerName(Color::Black) : resumeInfo_;
+        dl->AddText(sf, 19 * s, ImVec2(a.x + 64 * s, a.y + 10 * s), Theme::u32(c.accentText), t1.c_str());
+        dl->AddText(f, 14 * s, ImVec2(a.x + 64 * s, a.y + 36 * s), Theme::u32(c.accentText, 0.8f), t2.c_str());
+        if (clicked) {
+            if (!gameInProgress()) resumeGame();
+            mode_ = Mode::Play;
+            playTab_ = 1;
+        }
+        y += h + gap;
+    }
+
+    // Die drei Wege
+    const size_t due = duePuzzles(training_, static_cast<long long>(std::time(nullptr))).size();
+    struct Tile {
+        const Icon* glyph;
+        const char* title;
+        std::string text;
+        Mode mode;
+    };
+    const Tile tiles[3] = {
+        {&icon::bot, tr("Gegen Bots"), tr("Gegner antippen – und los. Vom Einsteiger bis Stockfish."), Mode::Bots},
+        {&icon::people, tr("Mehrspieler"), tr("Zu zweit an einem Gerät oder mit Freunden im WLAN."), Mode::Lan},
+        {&icon::bolt, tr("Üben"),
+         due > 0 ? std::to_string(due) + tr(" Aufgaben aus deinen Fehlern warten. Dazu Taktik, Eröffnungen, Endspiele.")
+                 : std::string(tr("Aufgaben, Taktik, Eröffnungen und Endspiele.")),
+         Mode::Practice},
+    };
+    const bool stack = narrow_ || pf.W < 760 * s;
+    const float tw = stack ? pf.W : (pf.W - 2 * gap) / 3;
+    const float th = stack ? 132 * s : 260 * s;
+    for (int i = 0; i < 3; ++i) {
+        const Tile& t = tiles[i];
+        const ImVec2 a(pf.x0 + (stack ? 0 : i * (tw + gap)), y + (stack ? i * (th + gap) : 0));
+        const ImVec2 b(a.x + tw, a.y + th);
+        ImGui::SetCursorScreenPos(a);
+        ImGui::PushID(i);
+        const bool clicked = ImGui::InvisibleButton("##tile", ImVec2(tw, th));
+        const bool hovered = ImGui::IsItemHovered() || ImGui::IsItemActive();
+        ImGui::PopID();
+        // Kachel mit Tinten-Schatten wie eine Karteikarte
+        dl->AddRectFilled(ImVec2(a.x + 5 * s, a.y + 5 * s), ImVec2(b.x + 5 * s, b.y + 5 * s), Theme::u32(c.ink));
+        theme_.box(dl, a, b, hovered ? c.highlight : c.surface, 2.0f);
+        const ImVec4 txt = hovered ? c.highlightText : c.text;
+        if (stack) {
+            Theme::glyphCentered(dl, theme_.body, 44 * s, ImVec2(a.x + 46 * s, a.y + th * 0.5f), Theme::u32(c.accent), *t.glyph);
+            dl->AddText(hf, 26 * s, ImVec2(a.x + 92 * s, a.y + 20 * s), Theme::u32(txt), t.title);
+            dl->AddText(f, 15 * s, ImVec2(a.x + 92 * s, a.y + 60 * s), Theme::u32(txt, 0.8f), t.text.c_str(), nullptr,
+                        tw - 108 * s);
+        } else {
+            Theme::glyphCentered(dl, theme_.body, 64 * s, ImVec2(a.x + 52 * s, a.y + 62 * s), Theme::u32(c.accent), *t.glyph);
+            dl->AddText(hf, 32 * s, ImVec2(a.x + 24 * s, a.y + 118 * s), Theme::u32(txt), t.title);
+            dl->AddText(f, 16 * s, ImVec2(a.x + 24 * s, a.y + 166 * s), Theme::u32(txt, 0.8f), t.text.c_str(), nullptr,
+                        tw - 48 * s);
+        }
+        if (clicked) {
+            if (t.mode == Mode::Practice) {
+                practice_.kind = PracticeKind::None;
+                drill_.reset();
+            }
+            if (t.mode == Mode::Lan) lanView_ = 0;
+            mode_ = t.mode;
+        }
+    }
+    y += stack ? 3 * (th + gap) : th + gap;
+    pf.y = y;
+    pageEnd(pf);
+}
+
 void GuiApp::drawHome() {
     const Palette& c = theme_.p();
     const float s = theme_.scale;
@@ -108,77 +213,7 @@ void GuiApp::drawHome() {
         float py = y + pad;
         title(ImVec2(px, py), tr("Spielen"));
         py += 30 * s;
-        struct Quick {
-            const char* label;
-            const char* kind;
-            int preset;
-        };
-        auto presetOf = [&](const char* label) {
-            for (int i = 0; i < kTimePresetCount; ++i)
-                if (std::string(kTimePresets[i].label) == label) return i;
-            return 0;
-        };
-        const Quick quick[3] = {{"1 min", "Bullet", presetOf("1+0")}, {"10 min", "Schnell", presetOf("10+0")},
-                                {"3 + 2", "Blitz", presetOf("3+2")}};
-        const float chipW = (playW - 2 * 6 * s) / 3;
-        for (int i = 0; i < 3; ++i) {
-            ImGui::SetCursorScreenPos(ImVec2(px + i * (chipW + 6 * s), py));
-            const std::string id = "##hq" + std::to_string(i);
-            if (timeChip(id.c_str(), quick[i].label, tr(quick[i].kind), tcPreset_ == quick[i].preset, ImVec2(chipW, 48 * s)))
-                tcPreset_ = quick[i].preset;
-        }
-        py += 48 * s + 10 * s;
-        ImGui::SetCursorScreenPos(ImVec2(px, py));
-        ImGui::PushFont(theme_.strong, 18.0f);
-        const bool hasBot = selectedProfile_ >= 0 && selectedProfile_ < static_cast<int>(profiles_.size());
-        const std::string start = std::string(icon::start) + "  " + tr("Partie starten");
-        if (primaryButton(start.c_str(), ImVec2(playW, 50 * s))) {
-            startNewGame();
-            mode_ = Mode::Play;
-            playTab_ = 1;
-        }
-        ImGui::PopFont();
-        if (ImGui::IsItemHovered() && hasBot)
-            ImGui::SetTooltip("%s %s (%d)", tr("Gegen"), profiles_[static_cast<size_t>(selectedProfile_)].displayName(english()).c_str(),
-                              estimatedBotElo(profiles_[static_cast<size_t>(selectedProfile_)], stockfish_ != nullptr));
-        py += 50 * s + 10 * s;
-        struct Entry {
-            const Icon* glyph;
-            const char* label;
-            int what;
-        };
-        const Entry entries[4] = {{&icon::bot, "Gegen Bots", 0},
-                                  {&icon::people, "Zu zweit am Brett", 1},
-                                  {&icon::training, "Training", 2},
-                                  {&icon::plugin, "Plugins", 3}};
-        const float eh = (rowH - (py - y) - pad - 3 * 6 * s) / 4;
-        for (const Entry& e : entries) {
-            ImGui::SetCursorScreenPos(ImVec2(px, py));
-            ImGui::PushID(e.label);
-            const bool clicked = ImGui::InvisibleButton("##e", ImVec2(playW, eh));
-            const bool hovered = ImGui::IsItemHovered();
-            ImGui::PopID();
-            theme_.box(dl, ImVec2(px, py), ImVec2(px + playW, py + eh), hovered ? c.surfaceRaised : c.surface, 1.0f);
-            const std::string label = tr(e.label);
-            const ImVec2 ls = sf->CalcTextSizeA(17 * s, FLT_MAX, 0.0f, label.c_str());
-            const float lx = px + (playW - ls.x) * 0.5f + 14 * s;
-            Theme::glyphCentered(dl, theme_.body, 22 * s, ImVec2(lx - 18 * s, py + eh * 0.5f), Theme::u32(c.text), *e.glyph);
-            dl->AddText(sf, 17 * s, ImVec2(lx, py + (eh - ls.y) * 0.5f), Theme::u32(c.text), label.c_str());
-            if (clicked) {
-                switch (e.what) {
-                    case 0: mode_ = Mode::Bots; break;
-                    case 1:
-                        selectedProfile_ = -1;
-                        startNewGame();
-                        mode_ = Mode::Play;
-                        playTab_ = 1;
-                        break;
-                    case 2: mode_ = Mode::Training; break;
-                    case 3: mode_ = Mode::Plugins; break;
-                }
-            }
-            py += eh + 6 * s;
-        }
+        homePlayButtons(px, py, playW, y + rowH - pad - py, 17.0f);
     }
 
     // Eine Karte: Brett oben, darunter Symbol + Zeile, unten ein Knopf

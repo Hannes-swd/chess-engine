@@ -93,6 +93,7 @@ This is where pieces and the starting position are set.
 | `rules.set_name(text)` | name of the variant (above the move list) |
 | `rules.standard_end_rules(false)` | switch off mate, stalemate, 50 moves and repetition |
 | `rules.piece_ids()` | list of all piece ids |
+| `rules.secret_pick{...}` | secret pick before the first move (see below) |
 
 ### Pieces
 
@@ -109,6 +110,20 @@ rules.add_piece{
 
 More fields: `royal = true` (check and mate refer to this piece), `pawn_like = true` (double step,
 en passant, promotion), `castles = true`.
+
+Disguised piece: `looks_like = "pawn"` makes the piece look like a pawn on the board, in the material count and
+in the move list, as long as its move could also be a pawn move. A move no pawn could make is written with its
+real letter. Only its owner sees a small marker.
+
+### Secret pick
+
+```lua
+rules.secret_pick{ piece = "pawn", becomes = "geheime_dame", count = 2, text = "Tap two pawns." }
+```
+
+Before the first move each side secretly picks `count` of its own `piece`s, which turn into `becomes`. Bots pick
+at random; two players on one device pass it on in between; on Wi-Fi everyone picks on their own device (or in
+the browser). Hints, threat arrows and red target squares are off, because they would give the disguise away.
 
 Own pictures for the piece (PNG/JPG in the plugin folder, ideally square with a transparent border):
 
@@ -263,3 +278,4 @@ The folder names are German; the plugins themselves are bilingual.
 | `koenigshuegel` (king of the hill) | an extra win condition |
 | `schlagzwang` (forced capture) | filtering moves |
 | `atomschach` (atomic chess) | changing the board after every move |
+| `geheime_dame` (secret queen) | disguised piece (`looks_like`) and secret pick (`secret_pick`) |

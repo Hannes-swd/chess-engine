@@ -69,6 +69,7 @@ void GuiApp::playSounds(const Position& before, const Move& m) {
 // ===========================================================================
 
 void GuiApp::offerDraw() {
+    if (lanOfferDraw()) return;
     if (game_.outcome().over() || game_.ply() < 2) return;
     if (!bot_) {  // zu zweit am Brett: beide sitzen ja davor
         game_.setResult({GameResult::Draw, tr("Remis vereinbart")});
@@ -197,6 +198,7 @@ void GuiApp::createOwnBot() {
     profiles_.push_back(p);
     selectedProfile_ = static_cast<int>(profiles_.size()) - 1;
     mode_ = Mode::Bots;
+    botEditOpen_ = true;  // gleich anpassen: Name, Staerke, Stil
     setStatus(tr("Neuer Bot angelegt: ") + p.name);
 }
 

@@ -745,7 +745,7 @@ void GuiApp::pagePluginsPhone() {
     }
 
     // --- Liste ---------------------------------------------------------------------------------
-    PageFrame pf = pageHeader(tr("Plugins"), tr("Regeln ändern: neue Figuren, andere Bretter, eigene Siegbedingungen. Bei Konflikten gewinnt das obere aktive Plugin."));
+    PageFrame pf = pageHeader(tr("Mods"), tr("Einmal einschalten, dann gelten sie für Bots und Mehrspieler – nur Aufgaben und Übungen bleiben normales Schach."));
     const float W = pf.W, x0 = pf.x0;
     float y = pf.y;
 

@@ -39,6 +39,8 @@ struct TrainingData {
     std::vector<std::string> harvested;       // gespeicherte Partien (Dateinamen), aus denen schon gesammelt wurde
     // Verlauf je Tag ("2026-11-27"): geloest, nicht geloest, Zahl der Aufgaben, die "sitzen" (Fach 5)
     std::map<std::string, int> solvedOn, failedOn, learnedOn;
+    // Ueben (practice.hpp): Aufgaben-Wertung, Bestwerte, geschaffte Endspiele, Erfolge ... als Schluessel -> Zahl
+    std::map<std::string, int> practice;
 };
 
 // Nach einer Aufgabe: Tagesverlauf fortschreiben (`day` = "JJJJ-MM-TT")

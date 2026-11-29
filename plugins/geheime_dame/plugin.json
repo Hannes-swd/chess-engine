@@ -1,0 +1,9 @@
+{
+  "name": "Geheime Dame",
+  "description": "Jede Seite wählt vor dem ersten Zug heimlich zwei Bauern aus. Sie sehen aus wie Bauern, ziehen aber wie eine Dame. Wer sie wie eine Dame zieht, enttarnt sie.",
+  "name_en": "Secret Queen",
+  "description_en": "Before the first move each side secretly picks two pawns. They look like pawns but move like a queen. Moving one like a queen reveals it.",
+  "color": "#8A3F5C",
+  "author": "ChessEngine",
+  "version": "1.0"
+}

@@ -76,6 +76,21 @@ void GuiApp::collectPuzzles() {
     std::string date = env::timestamp().substr(0, 10);
     if (date.size() == 10) date = date.substr(8, 2) + "." + date.substr(5, 2) + "." + date.substr(0, 4);
     const std::string source = pgnName(Color::White) + " – " + pgnName(Color::Black) + ", " + date;
+    // Fuer die Erfolge: beste Genauigkeit und brillante Zuege der eigenen Seite
+    if (side) {
+        double sum = 0;
+        int n = 0, brilliant = 0;
+        for (size_t i = 0; i < analysis_->moves.size(); ++i) {
+            const Color mover = game_.positionAt(static_cast<int>(i)).sideToMove();
+            if (mover != *side) continue;
+            sum += analysis_->moves[i].accuracy;
+            ++n;
+            if (analysis_->moves[i].quality == MoveQuality::Brilliant) ++brilliant;
+        }
+        if (n >= 10 && static_cast<int>(sum / n) > practiceValue("bestAccuracy")) setPracticeValue("bestAccuracy", static_cast<int>(sum / n));
+        if (brilliant) setPracticeValue("brilliants", practiceValue("brilliants") + brilliant);
+        saveTraining();
+    }
     const int added = mergePuzzles(training_, puzzlesFromAnalysis(game_, *analysis_, side, source, nowSeconds()));
     if (added > 0) {
         saveTraining();
@@ -222,8 +237,14 @@ void GuiApp::startOpeningDrill(size_t index) {
 void GuiApp::drillMove(const Move& m) {
     if (!drill_ || drill_->done) return;
     Drill& d = *drill_;
-    const Move& want = d.line[static_cast<size_t>(d.index)];
     const double now = ImGui::GetTime();
+    // Ein anderer Zug, der sofort matt setzt, ist genauso richtig (Aufgaben mit mehreren Matts)
+    if (!(m == d.line[static_cast<size_t>(d.index)]) && d.bank >= 0) {
+        Position t = d.current;
+        t.makeMove(m);
+        if (t.legalMoves().empty() && t.inCheck(t.sideToMove())) d.line[static_cast<size_t>(d.index)] = m;
+    }
+    const Move& want = d.line[static_cast<size_t>(d.index)];
     if (m == want) {
         const Position before = d.current;
         d.current.makeMove(want);
@@ -237,6 +258,22 @@ void GuiApp::drillMove(const Move& m) {
             d.done = true;
             const bool clean = d.mistakes == 0;
             playSound(clean ? Sound::Kind::Correct : Sound::Kind::Move);
+            if (d.master >= 0) {
+                const std::string key = "masterMiss" + std::to_string(d.master);
+                const int prev = practiceValue(key);
+                if (prev == 0 || d.mistakes + 1 < prev) setPracticeValue(key, d.mistakes + 1);
+                if (d.mistakes <= 3) setPracticeValue("masterClean", 1);
+                d.feedback = d.mistakes == 0 ? tr("Perfekt – jeden Zug des Meisters gefunden!")
+                                             : tr("Partie nachgespielt, mit ") + std::to_string(d.mistakes) +
+                                                   (d.mistakes == 1 ? tr(" Fehlversuch.") : tr(" Fehlversuchen."));
+                saveTraining();
+                return;
+            }
+            if (d.practice) {
+                d.feedback = clean ? tr("Richtig!") : tr("Gelöst – aber nicht beim ersten Versuch.");
+                finishPracticePuzzle(clean);
+                return;
+            }
             if (d.puzzle >= 0 && d.puzzle < static_cast<int>(training_.puzzles.size())) {
                 schedule(training_.puzzles[static_cast<size_t>(d.puzzle)], clean, nowSeconds());
                 recordPuzzleResult(training_, clean, env::timestamp().substr(0, 10));
@@ -262,6 +299,13 @@ void GuiApp::drillMove(const Move& m) {
         d.flashGood = false;
         d.flashUntil = now + 0.8;
         playSound(Sound::Kind::Wrong);
+        if (d.strict) {  // Rush, Serie, bewertet: ein Versuch - Loesung zeigen und weiter
+            d.done = true;
+            d.revealed = true;
+            d.feedback = tr("Leider falsch. Der Pfeil zeigt die Lösung.");
+            finishPracticePuzzle(false);
+            return;
+        }
         if (d.mistakes >= 2) d.revealed = true;
         d.feedback = d.revealed ? tr("Nicht ganz. Der Pfeil zeigt den gesuchten Zug.") : tr("Nicht ganz – versuch es noch einmal.");
     }
@@ -275,8 +319,9 @@ void GuiApp::tickDrill() {
     const Move m = d.line[static_cast<size_t>(d.index)];
     const Position before = d.current;
     d.current.makeMove(m);
-    if (settings_.animations && mode_ == Mode::Training) board_.animate(m);
-    if (mode_ == Mode::Training) {
+    const bool visible = mode_ == Mode::Training || mode_ == Mode::Practice;
+    if (settings_.animations && visible) board_.animate(m);
+    if (visible) {
         // Klang ohne Partie: Schlag oder normaler Zug
         if (d.current.inCheck(d.current.sideToMove()))
             playSound(Sound::Kind::Check);
@@ -318,7 +363,7 @@ void GuiApp::drawDrillBoard() {
         ov.flashMove = d.flash;
         ov.flashGood = d.flashGood;
     }
-    if (d.revealed && !d.done && d.index < static_cast<int>(d.line.size()))
+    if (d.revealed && d.index < static_cast<int>(d.line.size()))
         ov.arrows.push_back({d.line[static_cast<size_t>(d.index)], Theme::u32(c.arrow)});
 
     const ImVec2 boardOrigin(origin.x, origin.y + barH + gap);
@@ -331,10 +376,10 @@ void GuiApp::drawDrillBoard() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImFont* hf = theme_.heading ? theme_.heading : ImGui::GetFont();
     Theme::glyphCentered(dl, theme_.body, 22 * s, ImVec2(bmin.x + 11 * s, bmin.y - gap - barH * 0.5f),
-                         Theme::u32(c.accent), d.opening >= 0 ? icon::book : icon::training);
+                         Theme::u32(c.accent), d.opening >= 0 || d.master >= 0 ? icon::book : d.practice ? icon::bolt : icon::training);
     // Fortschritt rechts; der Titel bekommt den Rest (wird bei Bedarf kleiner und notfalls abgeschnitten)
     float progW = 0;
-    if (d.opening >= 0) {
+    if (d.opening >= 0 || d.master >= 0) {
         const std::string prog = std::to_string(d.index) + " / " + std::to_string(d.line.size());
         const ImVec2 psz = hf->CalcTextSizeA(18 * s, FLT_MAX, 0.0f, prog.c_str());
         dl->AddText(hf, 18 * s, ImVec2(bmax.x - psz.x, bmin.y - gap - barH * 0.5f - psz.y * 0.5f),
@@ -350,7 +395,7 @@ void GuiApp::drawDrillBoard() {
                 d.title.c_str());
     dl->PopClipRect();
     const float y = bmax.y + gap + barH * 0.5f;
-    const ImVec4 fbCol = d.done ? c.qBest : (d.flash && !d.flashGood && now < d.flashUntil + 2.0) ? c.qMistake : c.textMuted;
+    const ImVec4 fbCol = d.done && d.strict && d.revealed ? c.qBlunder : d.done ? c.qBest : (d.flash && !d.flashGood && now < d.flashUntil + 2.0) ? c.qMistake : c.textMuted;
     std::string line = d.feedback;
     if (line.empty()) line = interactive ? std::string(d.user == Color::White ? tr("Weiß") : tr("Schwarz")) + tr(" am Zug") : "";
     ImFont* sf = theme_.strong ? theme_.strong : ImGui::GetFont();

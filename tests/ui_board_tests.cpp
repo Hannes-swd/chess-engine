@@ -6,6 +6,7 @@
 #include "core/fen.hpp"
 #include "core/game.hpp"
 #include "core/notation.hpp"
+#include "engine/practice.hpp"
 #include "ui/board_view.hpp"
 #include "ui/settings.hpp"
 #include "ui/theme.hpp"
@@ -49,7 +50,7 @@ public:
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(io.DisplaySize);
         ImGui::Begin("##test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
-        const auto legal = pos.legalMoves();
+        const auto legal = legalOverride ? *legalOverride : pos.legalMoves();
         auto r = board_.draw(pos, legal, true, flipped, overlay, theme_, ImVec2(50, 50), ImVec2(800, 800));
         ImGui::End();
         ImGui::Render();
@@ -99,6 +100,7 @@ public:
 
     BoardView& board() { return board_; }
     BoardOverlay overlay;
+    std::optional<std::vector<Move>> legalOverride;  // eigene Zugliste (z. B. Solo-Schach)
 
 private:
     ImGuiContext* ctx_;
@@ -264,4 +266,31 @@ TEST_CASE(ui_switch_selection_to_other_piece) {
     CHECK(!h.click(pos, "e2").has_value());
     CHECK(!h.click(pos, "g1").has_value());  // Auswahl wechselt zum Springer
     CHECK_EQ(san(pos, h.click(pos, "h3")), std::string("Nh3"));
+}
+
+// Solo-Schach: alle Figuren sind weiss, Schlagziele sind also eigene Figuren - der Klick aufs Ziel muss
+// schlagen statt die Auswahl zu wechseln.
+TEST_CASE(ui_solo_chess_captures_own_colored_piece) {
+    Harness h;
+    const Position pos = fromFen(PieceRegistry::standard(), "8/8/N7/8/8/8/8/R7 w - - 0 1");
+    h.legalOverride = soloMoves(pos);
+    CHECK(!h.click(pos, "a1").has_value());
+    const auto m = h.click(pos, "a6");
+    CHECK(m.has_value());
+    if (m) {
+        CHECK(m->from == *parseSquare(pos, "a1"));
+        CHECK(m->to == *parseSquare(pos, "a6"));
+    }
+}
+
+// Koordinaten-Training: Bildschirmpunkt -> Feld, auch gedreht
+TEST_CASE(ui_square_at_screen_for_coordinates) {
+    Harness h;
+    const Position pos = fromFen(PieceRegistry::standard(), "8/8/8/8/8/8/8/8 w - - 0 1");
+    h.frame(pos, ImVec2(1, 1), false);
+    CHECK(h.board().squareAtScreen(pos, Harness::center(pos, "e4")) == *parseSquare(pos, "e4"));
+    CHECK(h.board().squareAtScreen(pos, Harness::center(pos, "h8")) == *parseSquare(pos, "h8"));
+    h.frame(pos, ImVec2(1, 1), false, true);
+    CHECK(h.board().squareAtScreen(pos, Harness::center(pos, "b2", true)) == *parseSquare(pos, "b2"));
+    CHECK(h.board().squareAtScreen(pos, ImVec2(10, 10)) == NoSquare);
 }

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 namespace chess {
@@ -73,6 +74,18 @@ bool UciEngine::handshake(std::string& error) {
             }
             options_[optName] = opt;
         } else if (*line == "uciok") {
+            // Stockfish rechnet von sich aus nur mit einem Kern und 16 MB Speicher.
+            // Ein paar Kerne mehr machen die gleiche Suchtiefe schneller; mehr als 4 bremsen bei
+            // den kurzen Suchen der Analyse wieder (gemessen), auf dem Handy sind es die schnellen Kerne.
+            const unsigned hw = std::thread::hardware_concurrency();
+            const int threads = std::clamp(static_cast<int>(hw / 2), 1, 4);
+            if (hasOption("Threads")) setOption("Threads", std::to_string(clampOption("Threads", threads)));
+#ifdef __ANDROID__
+            const int hashMb = 32;  // reicht fuer Tiefe 14, und Android beendet speicherhungrige Apps schnell
+#else
+            const int hashMb = 128;
+#endif
+            if (hasOption("Hash")) setOption("Hash", std::to_string(clampOption("Hash", hashMb)));
             if (!sync()) {
                 error = "Engine antwortet nicht auf isready";
                 return false;

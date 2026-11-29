@@ -25,6 +25,14 @@ schiefging und was besser gewesen wäre.
 - **Training aus eigenen Fehlern** – jeder Fehler und Patzer aus der Analyse wird zur Aufgabe
   „Finde den besseren Zug“. Wiederholung nach dem Karteikasten-Prinzip: Gelöstes kommt nach Tagen
   wieder, Falsches schon bald. Ältere Partien lassen sich nachträglich auswerten.
+- **Üben (wie auf großen Schachseiten, nur lokal)** – *Puzzle Rush* (3 oder 5 Minuten oder bis drei
+  Fehler), *Puzzle-Serie* und *bewertete Aufgaben* mit eigener Aufgaben-Wertung aus einer eingebauten
+  Sammlung von 400 Aufgaben (mit Stockfish erzeugt, `tools/puzzle_gen.cpp`), *Fehler einer Partie
+  nachspielen* direkt aus der Analyse, *berühmte Partien mitraten* (Opernpartie, Unsterbliche,
+  Partie des Jahrhunderts …), *Endspiele gegen die Engine* (Grundmatts, Opposition, Lucena, Philidor),
+  *Koordinaten-Training*, *Solo-Schach*, *Brett-Editor* (Stellung aufbauen → gegen Bot oder analysieren),
+  *Schachuhr* fürs echte Brett und 21 *Erfolge*. Gegen Bots außerdem *Vorgabe-Partien* (Bot oder du ohne
+  Bauer, Springer, Turm oder Dame) und zwei neue Varianten-Plugins: *Königsrennen* und *Ohne Rochade*.
 - **Eröffnungen** – gut 100 bekannte Linien mit deutschen Namen, angezeigt in Zugliste und Partienliste,
   dazu ein Eröffnungs-Trainer, in dem der Gegner nach Theorie antwortet.
 - **Elo und Statistik** – lokale Wertung gegen die Bots mit Verlauf als Kurve, Bilanz als Ring, Genauigkeit
@@ -41,7 +49,7 @@ schiefging und was besser gewesen wäre.
 - **PGN-Export und -Import** – jede Partie als Text, mit Bewertungen als Kommentare; gespeicherte Partien (oder PGN aus der Zwischenablage) wieder öffnen und analysieren.
 - **Lua-Plugins** – Brettgröße, neue Figuren (auch mit eigener Zugfunktion), Startaufstellung,
   Zugregeln und Siegbedingungen per Plugin ändern. Abgeschottet: kein Zugriff auf Dateien, System
-  oder Netz. Neun Beispiele liegen bei, darunter Matt-in-1-Aufgaben und ein Start aus zufälligen Mittelspiel-Stellungen. Aktive Plugins werden per Ziehen sortiert – das obere gewinnt bei Konflikten. Plugins können eigene Figurenbilder, Icons und Vorschaubilder mitbringen und Meldungen, Klänge und Markierungen auslösen; die Bots rechnen mit den Plugin-Regeln, die Anleitung steht in [docs/PLUGINS.md](docs/PLUGINS.md).
+  oder Netz. Elf Beispiele liegen bei, darunter Matt-in-1-Aufgaben und ein Start aus zufälligen Mittelspiel-Stellungen. Aktive Plugins werden per Ziehen sortiert – das obere gewinnt bei Konflikten. Plugins können eigene Figurenbilder, Icons und Vorschaubilder mitbringen und Meldungen, Klänge und Markierungen auslösen; die Bots rechnen mit den Plugin-Regeln, die Anleitung steht in [docs/PLUGINS.md](docs/PLUGINS.md).
 
 | Partie gegen einen Bot | Variante durchspielen |
 |---|---|

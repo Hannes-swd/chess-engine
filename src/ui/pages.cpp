@@ -54,9 +54,12 @@ bool GuiApp::isPageMode() const {
         case Mode::Bots:
         case Mode::Games:
         case Mode::Stats:
-        case Mode::Settings: return true;
+        case Mode::Settings:
+        case Mode::Lan: return true;
         case Mode::Training: return !drill_.has_value();  // waehrend einer Aufgabe: Brett
         case Mode::Plugins: return narrow_;               // Handy: eigene Seite statt Detail + Spalten
+        case Mode::Practice:  // Uebersicht und Schachuhr als ganze Seite, sonst Brett
+            return practice_.kind == PracticeKind::None || practice_.kind == PracticeKind::Clock;
         default: return false;
     }
 }
@@ -147,12 +150,22 @@ void GuiApp::pageBots() {
     ImFont* f = ImGui::GetFont();
     const bool sf_on = stockfish_ != nullptr;
 
-    PageFrame pf = pageHeader(tr("Bots"), tr("Gegner vom Einsteiger bis zur vollen Stockfish-Stärke. Wähle einen aus, spiel gegen ihn oder pass ihn an."));
+    PageFrame pf = pageHeader(tr("Gegen Bots"), tr("Tippe einen Gegner an – die Partie startet sofort. Mit dem Zahnrad passt du ihn an."));
     const float gap = 16 * s, pad = 16 * s;
     // Handy: alles untereinander (Leiter, Karten, Editor), sonst Editor rechts daneben
+    const bool editing = botEditOpen_ && selectedProfile_ >= 0 && selectedProfile_ < static_cast<int>(profiles_.size());
     const float sideW = narrow_ ? pf.W : std::clamp(pf.W * 0.32f, 340 * s, 420 * s);
-    const float mainW = narrow_ ? pf.W : pf.W - sideW - gap;
+    const float mainW = narrow_ || !editing ? pf.W : pf.W - sideW - gap;
     float y = pf.y;
+    // Ein Tipp auf einen Bot startet die Partie – mit der Bedenkzeit und Farbe von hier oben
+    auto startAgainst = [&](int index) {
+        selectedProfile_ = index;
+        botEditOpen_ = false;
+        startNewGame();
+        mode_ = Mode::Play;
+        playTab_ = 1;
+    };
+    y = gameOptionsRow(pf.x0, mainW, y, tcPreset_, colorChoice_) + gap;
 
     // Bilanz gegen jeden Bot (gespeicherte Partien, Name wie in der Datei)
     struct Rec {
@@ -169,7 +182,7 @@ void GuiApp::pageBots() {
     }
 
     // --- Staerkeleiter: alle Bots und du auf einer Elo-Achse ------------------------------------
-    {
+    if (!(narrow_ && editing)) {  // Handy beim Anpassen: nur der Editor
         const float h = (narrow_ ? 200 : 176) * s;
         theme_.box(dl, ImVec2(pf.x0, y), ImVec2(pf.x0 + mainW, y + h));
         dl->AddText(sf, 16 * s, ImVec2(pf.x0 + pad, y + pad), Theme::u32(c.text), tr("Stärkeleiter"));
@@ -212,14 +225,14 @@ void GuiApp::pageBots() {
             dl->AddCircle(ImVec2(x, cy), r + 1.5f * s, Theme::u32(sel ? c.accent : c.ink), 0, (sel ? 3.0f : 1.5f) * s);
             if (ImGui::IsMouseHoveringRect(ImVec2(x - r, cy - r), ImVec2(x + r, cy + r))) {
                 ImGui::SetTooltip("%s  %d", p.displayName(english()).c_str(), estimatedBotElo(p, sf_on));
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) selectedProfile_ = static_cast<int>(order[k]);
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) startAgainst(static_cast<int>(order[k]));
             }
         }
         y += h + gap;
     }
 
     // --- Karten ------------------------------------------------------------------------------
-    {
+    if (!(narrow_ && editing)) {
         const int cols = std::max(1, static_cast<int>((mainW + gap) / (300 * s + gap)));
         const float cardW = (mainW - (cols - 1) * gap) / cols;
         const float cardH = 262 * s;
@@ -230,23 +243,46 @@ void GuiApp::pageBots() {
             const ImVec2 a(cx, cy), b(cx + cardW, cy + cardH);
             ImGui::SetCursorScreenPos(a);
             ImGui::PushID(static_cast<int>(i));
+            ImGui::SetNextItemAllowOverlap();  // das Zahnrad liegt auf der Karte
             const bool clicked = ImGui::InvisibleButton("##card", ImVec2(cardW, cardH));
             const bool hovered = ImGui::IsItemHovered();
+            bool gear = false, gh = false;
+            const float gs = 40 * s;
+            if (i < profiles_.size()) {  // Zahnrad unten rechts: anpassen statt spielen
+                ImGui::SetCursorScreenPos(ImVec2(b.x - gs - 8 * s, b.y - gs - 8 * s));
+                gear = ImGui::InvisibleButton("##gear", ImVec2(gs, gs));
+                gh = ImGui::IsItemHovered();
+                if (gh) ImGui::SetTooltip("%s", tr("Bot anpassen"));
+            }
+            auto drawGear = [&]() {
+                dl->AddRectFilled(ImVec2(b.x - gs - 8 * s, b.y - gs - 8 * s), ImVec2(b.x - 8 * s, b.y - 8 * s),
+                                  Theme::u32(gh ? c.surfaceRaised : c.surface));
+                dl->AddRect(ImVec2(b.x - gs - 8 * s, b.y - gs - 8 * s), ImVec2(b.x - 8 * s, b.y - 8 * s), Theme::u32(c.ink), 0.0f, 0,
+                            1.0f * s);
+                Theme::glyphCentered(dl, theme_.body, 22 * s, ImVec2(b.x - 8 * s - gs * 0.5f, b.y - 8 * s - gs * 0.5f),
+                                     Theme::u32(c.text), icon::settings);
+            };
             ImGui::PopID();
             if (i == profiles_.size()) {  // Neuer Bot
                 theme_.box(dl, a, b, hovered ? c.surfaceRaised : c.bg, 1.5f);
                 const ImVec2 ctr((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f - 16 * s);
                 Theme::glyphCentered(dl, theme_.body, 44 * s, ctr, Theme::u32(c.text), icon::personAdd);
-                const char* t = tr("Eigenen Bot anlegen");
+                const char* t = tr("Bot erstellen");
                 const ImVec2 ts = sf->CalcTextSizeA(16 * s, FLT_MAX, 0.0f, t);
                 dl->AddText(sf, 16 * s, ImVec2(ctr.x - ts.x * 0.5f, ctr.y + 34 * s), Theme::u32(c.text), t);
                 if (clicked) createOwnBot();
                 continue;
             }
             const BotProfile& p = profiles_[i];
-            const bool sel = selectedProfile_ == static_cast<int>(i);
+            const bool sel = editing && selectedProfile_ == static_cast<int>(i);
+            if (gear) {
+                selectedProfile_ = static_cast<int>(i);
+                botEditOpen_ = true;
+                pageScroll_ = 0;  // Handy: der Editor steht oben
+            } else if (clicked) {
+                startAgainst(static_cast<int>(i));
+            }
             theme_.box(dl, a, b, sel ? alpha(c.highlight, 0.85f) : hovered ? c.surfaceRaised : c.surface, sel ? 2.0f : 1.5f);
-            if (clicked) selectedProfile_ = static_cast<int>(i);
 
             // Kopf: Avatar, Name, Elo
             // Auf gelbem Grund (gewaehlt) immer dunkle Schrift, auch im dunklen Modus
@@ -313,6 +349,7 @@ void GuiApp::pageBots() {
             if (p.tempo.mode == TempoMode::Fixed) tempo += "  " + seconds(p.tempo.minMs) + " s";
             dl->AddText(f, 13 * s, ImVec2(a.x + pad, ty - 1 * s), Theme::u32(mut), tr("Tempo"));
             dl->AddText(f, 13 * s, ImVec2(a.x + pad + lw, ty - 1 * s), Theme::u32(txt), tempo.c_str());
+            drawGear();
         }
         y += ((n + cols - 1) / cols) * (cardH + gap);
     }
@@ -321,12 +358,14 @@ void GuiApp::pageBots() {
     const float sideX = narrow_ ? pf.x0 : pf.x0 + mainW + gap;
     const float sideY = narrow_ ? y : pf.y;
     float sideBottom = sideY;
-    if (selectedProfile_ >= 0 && selectedProfile_ < static_cast<int>(profiles_.size())) {
+    if (editing) {
         const BotProfile& p = profiles_[static_cast<size_t>(selectedProfile_)];
         ImGui::SetCursorScreenPos(ImVec2(sideX, sideY));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, c.surface);
         ImGui::BeginChild("##boted", ImVec2(sideW, 0),
                           ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+        if (ImGui::Button((std::string(icon::close) + "  " + tr("Fertig")).c_str(), ImVec2(narrow_ ? -FLT_MIN : 0, 36 * s)))
+            botEditOpen_ = false;
         {
             ImDrawList* sdl = ImGui::GetWindowDrawList();
             const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -339,10 +378,7 @@ void GuiApp::pageBots() {
             ImGui::Dummy(ImVec2(0, 2 * r + 10 * s));
             ImGui::PushFont(theme_.strong, 0.0f);
             const std::string label = std::string(icon::start) + "  " + tr("Gegen ") + p.displayName(english()) + tr(" spielen");
-            if (primaryButton(label.c_str(), ImVec2(-FLT_MIN, 48 * s))) {
-                mode_ = Mode::Play;
-                playTab_ = 0;  // Zeit und Farbe noch waehlen, dann starten
-            }
+            if (primaryButton(label.c_str(), ImVec2(-FLT_MIN, 48 * s))) startAgainst(selectedProfile_);
             ImGui::PopFont();
             sectionTitle(tr("Anpassen"));
             botEditor();
@@ -350,13 +386,6 @@ void GuiApp::pageBots() {
         ImGui::EndChild();
         ImGui::PopStyleColor();
         sideBottom = ImGui::GetItemRectMax().y + gap;
-    } else {
-        const ImVec2 a(sideX, sideY), b(a.x + sideW, a.y + 110 * s);
-        theme_.box(dl, a, b);
-        dl->AddText(f, 15 * s, ImVec2(a.x + pad, a.y + pad), Theme::u32(c.text),
-                    tr("Wähle einen Bot – auf der Leiste oder in den Karten. Hier kannst du ihn dann anpassen."), nullptr,
-                    sideW - 2 * pad);
-        sideBottom = b.y + gap;
     }
     pf.y = std::max(y, sideBottom);
     pageEnd(pf);

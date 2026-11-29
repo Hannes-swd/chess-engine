@@ -111,6 +111,18 @@ inline constexpr Icon deleteOutline{0xe92e};
 inline constexpr Icon playCircle{0xe1c4};
 inline constexpr Icon download{0xf090};
 inline constexpr Icon home{0xe88a};
+inline constexpr Icon grid{0xe3ec};         // Koordinaten
+inline constexpr Icon edit{0xe3c9};         // Brett-Editor
+inline constexpr Icon alarm{0xe855};        // Schachuhr
+inline constexpr Icon lock{0xe897};
+inline constexpr Icon medal{0xe7af};        // Erfolge
+inline constexpr Icon category{0xe574};     // Solo-Schach
+inline constexpr Icon pause{0xe034};
+inline constexpr Icon wifi{0xe63e};
+inline constexpr Icon chevronRight{0xe5cc};
+inline constexpr Icon back{0xe5c4};  // arrow_back
+inline constexpr Icon qrCode{0xef6b};
+inline constexpr Icon link{0xe157};
 inline constexpr Icon people{0xe7ef};  // group
 }  // namespace icon
 

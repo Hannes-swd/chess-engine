@@ -42,6 +42,9 @@ std::filesystem::path trainingFile();
 // Dokumente\ChessEngine\fortsetzen.json (beim Beenden laufende Partie)
 std::filesystem::path resumeFile();
 
+// Dokumente\ChessEngine\wlan.json (eigener Name und Kennung im WLAN, Freunde)
+std::filesystem::path lanFile();
+
 // Dokumente\ChessEngine\einstellungen.json
 std::filesystem::path settingsFile();
 
