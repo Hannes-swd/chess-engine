@@ -1,0 +1,8 @@
+{
+  "name": "Geheimes Holz",
+  "name_en": "Secret wood",
+  "description": "Zwei getarnte Damen pro Seite, gespielt mit Holzfiguren.",
+  "description_en": "Two disguised queens per side, played with wooden pieces.",
+  "mods": ["geheime_dame"],
+  "texture": "holz"
+}

@@ -279,3 +279,50 @@ The folder names are German; the plugins themselves are bilingual.
 | `schlagzwang` (forced capture) | filtering moves |
 | `atomschach` (atomic chess) | changing the board after every move |
 | `geheime_dame` (secret queen) | disguised piece (`looks_like`) and secret pick (`secret_pick`) |
+
+## Texture packs (your own pieces and boards)
+
+A texture pack only changes the look, not the rules, so it applies everywhere – against bots, in
+multiplayer and in puzzles and exercises too. Choose it under **Settings → Appearance → Texture pack**.
+
+A texture pack is a folder in the same plugins folder as the mods, with a `textures.json` instead of
+`main.lua`:
+
+```json
+{
+  "name": "My pack",
+  "pieces": {
+    "white": { "king": "pieces/white_king.png", "queen": "...", "rook": "...", "bishop": "...",
+               "knight": "...", "pawn": "..." },
+    "black": { "king": "pieces/black_king.png", "...": "..." }
+  },
+  "board": { "light": "#E9D3AE", "dark": "#A8784A", "image": "board.png" }
+}
+```
+
+Everything is optional; missing pieces use the chosen piece set. Use square PNGs with a transparent
+border (e.g. 256 × 256). `board.image` covers the whole board; without it, `light` and `dark` are the
+square colours. Pieces from mods can be dressed too – just use their id. Paths outside the pack folder
+are ignored. After adding a pack, tap “Reload” in the settings. Examples: `holz`, `marmor`, `neon`, `pastell`.
+
+## Modpacks (several mods at once)
+
+A modpack groups several mods – and optionally a texture pack – under one name. “Start” switches on
+exactly these mods (all others off) and begins a new game; “Switch on” only sets them.
+
+Easiest way: activate the mods you want on the Mods page, type a name and tap “Save selection”. By
+hand: a folder in the plugins folder with `modpack.json`:
+
+```json
+{
+  "name": "Geheimes Holz",
+  "name_en": "Secret wood",
+  "description_en": "Two disguised queens per side, played with wooden pieces.",
+  "mods": ["geheime_dame"],
+  "texture": "holz"
+}
+```
+
+`mods` lists mod folder names in priority order (top first); `texture` is an optional texture pack
+folder. If a mod is missing, the pack starts with the rest and names the missing one. Examples:
+`modpack_riesenschlacht`, `modpack_geheimes_holz`, `modpack_explosiver_zwang`.

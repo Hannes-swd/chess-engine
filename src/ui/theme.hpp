@@ -5,6 +5,7 @@
 #include <imgui.h>
 
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,11 @@ public:
     // Liefert die Textur zu einem Bildpfad (Figurenbilder aus Plugins); 0 = nicht verfuegbar
     std::function<ImTextureID(const std::string&)> pieceImage;
     int pieceSet = 0;  // 0 Klassisch, 1 Diagramm, 2 Buchstaben
+    // Texturpaket (Ordner mit textures.json): Bilder je Figur (id -> Datei) und optional ein Brettbild.
+    // Gilt ueberall, nur fuer Standardfiguren; Figuren mit eigenem Plugin-Bild behalten ihr Bild.
+    std::map<std::string, std::string> packWhite, packBlack;
+    std::string packBoard;
+    bool packActive = true;  // Vorschau des Figurensatzes in den Einstellungen: kurz ohne Paket
 
     const Palette& p() const { return dark ? darkPalette_ : lightPalette_; }
 
@@ -46,6 +52,7 @@ public:
     };
     static const std::vector<BoardTheme>& boardThemes();
     void setBoard(int index);
+    void setBoardColors(const ImVec4& lightCol, const ImVec4& darkCol);  // z. B. aus einem Texturpaket
 
     // Einmal nach ImGui::CreateContext. iconFont: Material Icons (darf fehlen, dann ohne Icons).
     void loadFonts(const std::string& iconFont = {});

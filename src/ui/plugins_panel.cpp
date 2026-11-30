@@ -78,7 +78,7 @@ void seedExamplePlugins(const fs::path& shipped, const fs::path& own) {
     }
     bool changed = false;
     for (const auto& e : fs::directory_iterator(shipped, ec)) {
-        if (!e.is_directory() || !fs::exists(e.path() / "main.lua")) continue;
+        if (!e.is_directory() || (!fs::exists(e.path() / "main.lua") && !fs::exists(e.path() / "textures.json") && !fs::exists(e.path() / "modpack.json"))) continue;
         const std::string id = e.path().filename().string();
         const fs::path mine = own / id;
         const std::string shipHash = folderHash(e.path());
@@ -146,6 +146,9 @@ void GuiApp::reloadPlugins() {
     }
     pluginSummaries_.clear();
     images_.clear();  // geaenderte Icons neu laden
+    reloadTexturePacks();
+    applyTexturePack();
+    reloadModpacks();
     std::erase_if(settings_.plugins, [&](const std::string& id) {
         return std::none_of(plugins_.begin(), plugins_.end(), [&](const auto& p) { return p.id == id; });
     });
@@ -451,6 +454,14 @@ void GuiApp::panelPlugins() {
     }
     ImGui::Dummy(ImVec2(0, 4 * s));
     if (plugins_.empty()) ImGui::TextColored(c.textMuted, "%s", tr("Der Plugin-Ordner ist leer."));
+
+    // Modpacks oben: ein Tipp schaltet mehrere Mods (und ein Texturpaket) ein
+    {
+        const ImVec2 mp0 = ImGui::GetCursorScreenPos();
+        const float mpEnd = modpackSection(mp0.x, ImGui::GetContentRegionAvail().x, mp0.y);
+        ImGui::SetCursorScreenPos(ImVec2(mp0.x, mpEnd));
+        ImGui::Dummy(ImVec2(0, 0));
+    }
 
     std::vector<const plugins::PluginInfo*> available, active;
     for (const std::string& id : settings_.plugins)
@@ -812,6 +823,7 @@ void GuiApp::pagePluginsPhone() {
         y += rowH + 8 * s;
     };
 
+    y = modpackSection(x0, W, y) + gap;  // Modpacks zuerst: ein Tipp schaltet mehrere Mods ein
     dl->AddText(sf, 17 * s, ImVec2(x0, y), Theme::u32(c.text), tr("Aktiv – oben zuerst"));
     y += 30 * s;
     if (activeList.empty()) {

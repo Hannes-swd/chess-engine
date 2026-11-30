@@ -52,7 +52,8 @@ GuiApp::GuiApp(Theme& theme, bool sandbox) : theme_(theme), exeDir_(env::executa
     sandbox_ = sandbox;
     plugins::setUiThread(std::this_thread::get_id());
     theme_.pieceImage = [this](const std::string& path) -> ImTextureID {
-        const Image* img = images_.get(path, 256);
+        // Brettbild eines Texturpakets groesser laden (es fuellt das ganze Brett), Figuren reichen mit 256 px
+        const Image* img = images_.get(path, path == theme_.packBoard ? 1024 : 256);
         return img ? img->id() : ImTextureID{};
     };
     settings_.darkTheme = theme_.dark;
@@ -746,6 +747,7 @@ void GuiApp::frame() {
         themePending_ = false;
         theme_.apply();
     }
+    if (pick_.active && game_.ply() > 0) pick_ = SecretPickPhase{};  // Partie laeuft schon: keine Auswahl mehr
     lanTick();
     tickClock();
     pollJobs();
@@ -1389,6 +1391,7 @@ void GuiApp::saveSettings() {
 void GuiApp::applyTheme() {
     theme_.dark = settings_.darkTheme;
     theme_.setBoard(settings_.boardTheme);
+    applyTexturePack();  // Brettfarben und Figurenbilder eines Texturpakets
     theme_.pieceSet = std::clamp(settings_.pieceSet, 0, 2);
     setLanguage(settings_.language == 1 ? Language::English : Language::German);
     plugins::setLanguage(settings_.language == 1);
@@ -1585,6 +1588,7 @@ bool GuiApp::settingsPart(int part) {
         king.id = "king", king.symbol = 'K', king.royal = true;
         knight.id = "knight", knight.symbol = 'N';
         const int keepSet = theme_.pieceSet;
+        theme_.packActive = false;  // Vorschau zeigt den Figurensatz selbst, nicht das Texturpaket
         for (int i = 0; i < 3; ++i) {
             if (i) ImGui::SameLine(0, gapX);
             const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -1611,7 +1615,12 @@ bool GuiApp::settingsPart(int part) {
             dl->AddText(ImGui::GetFont(), 14 * s, ImVec2(p0.x + (tw - ns.x) * 0.5f, p0.y + th - 20 * s),
                         Theme::u32(theme_.p().coordOnLight, sel ? 1.0f : 0.8f), names[i]);  // lesbar auf dem hellen Feld
         }
+        theme_.packActive = true;
     }
+
+    // Texturpakete: eigene Figuren und Bretter (Ordner mit textures.json im Plugins-Ordner)
+    sectionTitle(tr("Texturpaket"));
+    changed |= texturePackPicker();
 
     if (toggleRow(tr("Dunkles Design"), &settings_.darkTheme)) {
         applyTheme();

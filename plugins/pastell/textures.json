@@ -1,0 +1,16 @@
+{
+  "name": "Pastell",
+  "name_en": "Pastel",
+  "author": "ChessEngine",
+  "pieces": {
+    "white": {
+      "king": "figuren/weiss_koenig.png", "queen": "figuren/weiss_dame.png", "rook": "figuren/weiss_turm.png",
+      "bishop": "figuren/weiss_laeufer.png", "knight": "figuren/weiss_springer.png", "pawn": "figuren/weiss_bauer.png"
+    },
+    "black": {
+      "king": "figuren/schwarz_koenig.png", "queen": "figuren/schwarz_dame.png", "rook": "figuren/schwarz_turm.png",
+      "bishop": "figuren/schwarz_laeufer.png", "knight": "figuren/schwarz_springer.png", "pawn": "figuren/schwarz_bauer.png"
+    }
+  },
+  "board": { "light": "#FDF3E7", "dark": "#A8D5C2" }
+}

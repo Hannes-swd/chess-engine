@@ -41,6 +41,7 @@ struct AssistSettings {
     int language = 0;             // 0 Deutsch, 1 Englisch
     int pieceSet = 0;             // 0 Klassisch, 1 Diagramm, 2 Buchstaben
     std::vector<std::string> plugins;  // aktive Plugins (Ordnernamen)
+    std::string texturePack;           // gewaehltes Texturpaket (Ordnername), leer = keins
 
     static AssistSettings learning();  // alles an
     static AssistSettings standard();  // Voreinstellung

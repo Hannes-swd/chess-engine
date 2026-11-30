@@ -102,6 +102,7 @@ int main(int argc, char** argv) {
     float scroll = 0;  // Screenshots: ganze Seiten so weit nach unten scrollen
     bool phone = false;  // Hochformat wie auf dem Handy (--phone am PC zum Testen)
     int sizeW = 0, sizeH = 0;
+    std::string texturePack;
     bool newBot = false;
     bool hint = false, editor = false, compact = false;
     int timePreset = -1, assists = -1, previewSteps = -1;
@@ -138,6 +139,7 @@ int main(int argc, char** argv) {
         else if (a == "--lang" && i + 1 < argc) lang = std::string(argv[++i]) == "en" ? 1 : 0;
         else if (a == "--scroll" && i + 1 < argc) scroll = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--phone") phone = true;
+        else if (a == "--pack" && i + 1 < argc) texturePack = argv[++i];
         else if (a == "--size" && i + 1 < argc) { const std::string v = argv[++i]; const size_t xpos = v.find('x'); sizeW = std::atoi(v.c_str()); sizeH = xpos == std::string::npos ? 0 : std::atoi(v.c_str() + xpos + 1); }  // Tests: Fenstergroesse
         else if (a == "--lan" && i + 1 < argc) lanName = argv[++i];
         else if (a == "--lan-invite") lanInvite = true;
@@ -255,6 +257,7 @@ int main(int argc, char** argv) {
         if (!marks.empty() || !select.empty() || hint) app.demoMarks(marks, select, hint);
         if (boardTheme >= 0) app.requestBoardTheme(boardTheme);
         if (pieceSet >= 0) app.requestPieceSet(pieceSet);
+        if (!texturePack.empty()) app.requestTexturePack(texturePack);
         if (lang >= 0) app.requestLanguage(lang);
         if (scroll > 0) app.requestScroll(scroll);
         if (!openFile.empty()) app.requestOpen(openFile);

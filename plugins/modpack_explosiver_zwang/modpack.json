@@ -1,0 +1,8 @@
+{
+  "name": "Explosiver Zwang",
+  "name_en": "Explosive compulsion",
+  "description": "Atomschach mit Schlagzwang: Wer schlagen kann, muss – und jeder Schlag explodiert.",
+  "description_en": "Atomic chess with forced captures: if you can capture, you must – and every capture explodes.",
+  "mods": ["atomschach", "schlagzwang"],
+  "texture": "neon"
+}

@@ -87,6 +87,14 @@ std::string AssistSettings::toJson() const {
     s += "  \"boardTheme\": " + std::to_string(boardTheme) + ",\n";
     s += "  \"pieceSet\": " + std::to_string(pieceSet) + ",\n";
     s += "  \"language\": " + std::to_string(language) + ",\n";
+    {
+        std::string pack;
+        for (char ch : texturePack) {
+            if (ch == '"' || ch == '\\') pack += '\\';
+            pack += ch;
+        }
+        s += "  \"texturePack\": \"" + pack + "\",\n";
+    }
     s += "  \"plugins\": [";
     for (size_t i = 0; i < plugins.size(); ++i) {
         std::string id;
@@ -106,6 +114,7 @@ bool AssistSettings::fromJson(const std::string& text) {
     boardTheme = static_cast<int>(v->getNumber("boardTheme", boardTheme));
     pieceSet = static_cast<int>(v->getNumber("pieceSet", pieceSet));
     language = static_cast<int>(v->getNumber("language", language));
+    texturePack = v->getString("texturePack", texturePack);
     if (const json::Value* list = v->find("plugins"); list && list->isArray()) {
         plugins.clear();
         for (const json::Value& e : list->asArray())

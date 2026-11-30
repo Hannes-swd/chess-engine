@@ -1,0 +1,8 @@
+{
+  "name": "Riesenschlacht",
+  "name_en": "Giant battle",
+  "description": "10×10-Brett mit Drachen und Erzbischöfen – zusätzlich gewinnt, wer seinen König auf d4, e4, d5 oder e5 bringt.",
+  "description_en": "10×10 board with dragons and archbishops – you also win by bringing your king to d4, e4, d5 or e5.",
+  "mods": ["koenigshuegel", "riesenbrett"],
+  "texture": "marmor"
+}

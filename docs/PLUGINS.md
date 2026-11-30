@@ -275,3 +275,72 @@ Verfügbar sind `string`, `table`, `math` und `utf8` aus der Lua-Standardbibliot
 | `schlagzwang` | Züge filtern |
 | `atomschach` | Brett nach jedem Zug verändern |
 | `geheime_dame` | getarnte Figur (`looks_like`) und geheime Auswahl (`secret_pick`) |
+
+## Texturpakete (eigene Figuren und Bretter)
+
+Ein Texturpaket ändert nur das Aussehen, nicht die Regeln. Deshalb gilt es überall – gegen Bots, im
+Mehrspieler und auch bei Aufgaben und Übungen. Ausgewählt wird es unter **Einstellungen → Aussehen →
+Texturpaket**.
+
+Ein Texturpaket ist ein Ordner im selben Plugins-Ordner wie die Mods (`Dokumente\ChessEngine\Plugins`),
+mit einer Datei `textures.json` statt `main.lua`:
+
+```
+Plugins\
+  mein_paket\
+    textures.json
+    figuren\weiss_koenig.png  …  schwarz_bauer.png
+    brett.png        (optional)
+```
+
+```json
+{
+  "name": "Mein Paket",
+  "name_en": "My pack",
+  "author": "Du",
+  "pieces": {
+    "white": { "king": "figuren/weiss_koenig.png", "queen": "figuren/weiss_dame.png",
+               "rook": "figuren/weiss_turm.png", "bishop": "figuren/weiss_laeufer.png",
+               "knight": "figuren/weiss_springer.png", "pawn": "figuren/weiss_bauer.png" },
+    "black": { "king": "figuren/schwarz_koenig.png", "...": "..." }
+  },
+  "board": { "light": "#E9D3AE", "dark": "#A8784A", "image": "brett.png" }
+}
+```
+
+- Alles ist optional: nur Brettfarben, nur einige Figuren … Fehlende Figuren zeichnet der gewählte
+  Figurensatz.
+- Figurenbilder am besten quadratisch (z. B. 256 × 256) mit transparentem Rand, PNG.
+- `board.image` legt ein Bild über das ganze Brett (z. B. Holzmaserung, 8 × 8 Felder). Ohne Bild gelten
+  `light` und `dark` als Feldfarben.
+- Auch Figuren aus Mods lassen sich einkleiden: einfach ihre id angeben (z. B. `"amazone"`).
+- Pfade außerhalb des Paket-Ordners werden ignoriert.
+- Nach dem Hineinlegen: in den Einstellungen auf „Neu einlesen“ tippen.
+
+Beispiele: `holz`, `marmor`, `neon`, `pastell`.
+
+## Modpacks (mehrere Mods auf einmal)
+
+Ein Modpack bündelt mehrere Mods – und auf Wunsch ein Texturpaket – unter einem Namen. Ein Tipp auf
+„Starten“ schaltet genau diese Mods ein (alle anderen aus) und beginnt eine neue Partie;
+„Einschalten“ stellt sie nur ein.
+
+Am einfachsten: auf der Mods-Seite die gewünschten Mods aktivieren, einen Namen eingeben und
+„Auswahl speichern“ tippen. Von Hand geht es auch – ein Ordner im Plugins-Ordner mit `modpack.json`:
+
+```json
+{
+  "name": "Geheimes Holz",
+  "name_en": "Secret wood",
+  "description": "Zwei getarnte Damen pro Seite, gespielt mit Holzfiguren.",
+  "description_en": "Two disguised queens per side, played with wooden pieces.",
+  "mods": ["geheime_dame"],
+  "texture": "holz"
+}
+```
+
+- `mods`: Ordnernamen der Mods; die Reihenfolge ist die Rangfolge (oben zuerst).
+- `texture` (optional): Ordnername eines Texturpakets.
+- Fehlt eine Mod, startet das Pack mit den übrigen und nennt die fehlende.
+
+Beispiele: `modpack_riesenschlacht`, `modpack_geheimes_holz`, `modpack_explosiver_zwang`.

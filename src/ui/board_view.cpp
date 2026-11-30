@@ -123,6 +123,16 @@ void BoardView::drawPiece(ImDrawList* dl, const Theme& theme, const PieceType& t
                 return;
             }
     }
+    // Texturpaket: Bild fuer diese Standardfigur
+    if (theme.pieceImage && theme.packActive) {
+        const auto& pack = color == Color::White ? theme.packWhite : theme.packBlack;
+        if (const auto it = pack.find(type.id); it != pack.end())
+            if (const ImTextureID tex = theme.pieceImage(it->second)) {
+                const float h = cell * 0.46f;
+                dl->AddImage(tex, ImVec2(center.x - h, center.y - h), ImVec2(center.x + h, center.y + h));
+                return;
+            }
+    }
     const char* glyph = glyphFor(type.id);
     // Figurensatz "Buchstaben": deutsche Kuerzel auf Scheiben (K, D, T, L, S, B) – hilft beim Notation-Lernen
     if (theme.pieceSet == 2) {
@@ -300,6 +310,9 @@ std::optional<Move> BoardView::draw(const Position& pos, const std::vector<Move>
         const bool light = (pos.fileOf(s) + pos.rankOf(s)) % 2 == 1;
         dl->AddRectFilled(a, a + ImVec2(cell_, cell_), Theme::u32(light ? c.boardLight : c.boardDark));
     }
+    // Texturpaket mit Brettbild: ueber die Felder legen (Markierungen kommen danach obenauf)
+    if (!theme.packBoard.empty() && theme.pieceImage)
+        if (const ImTextureID tex = theme.pieceImage(theme.packBoard)) dl->AddImage(tex, min_, max_);
 
     auto tint = [&](Square s, const ImVec4& col) {
         const ImVec2 a = squareMin(pos, s);

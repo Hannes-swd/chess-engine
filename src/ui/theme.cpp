@@ -376,7 +376,12 @@ void Theme::box(ImDrawList* dl, ImVec2 a, ImVec2 b, const ImVec4& fill, float li
 
 void Theme::setBoard(int index) {
     const auto& list = boardThemes();
-    const BoardTheme& b = list[static_cast<size_t>(std::clamp(index, 0, static_cast<int>(list.size()) - 1))];
+    const BoardTheme& t = list[static_cast<size_t>(std::clamp(index, 0, static_cast<int>(list.size()) - 1))];
+    setBoardColors(t.light, t.dark);
+}
+
+void Theme::setBoardColors(const ImVec4& lightCol, const ImVec4& darkCol) {
+    const BoardTheme b{"", lightCol, darkCol};
     for (Palette* p : {&darkPalette_, &lightPalette_}) {
         p->boardLight = b.light;
         p->boardDark = b.dark;

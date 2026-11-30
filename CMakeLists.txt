@@ -156,6 +156,8 @@ if(CHESS_BUILD_GUI)
         src/ui/lan_panel.cpp
         src/ui/secret_pick.cpp
         src/ui/simple_flow.cpp
+        src/ui/texture_packs.cpp
+        src/ui/modpacks.cpp
     )
     if(ANDROID)
         # Android: das Programm ist libmain.so, gestartet von SDLActivity (android/app)

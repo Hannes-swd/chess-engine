@@ -124,6 +124,7 @@ public:
     }
     void requestBoardTheme(int i) { settings_.boardTheme = i, applyTheme(); }
     void requestPieceSet(int i) { settings_.pieceSet = i, applyTheme(); }
+    void requestTexturePack(const std::string& id) { settings_.texturePack = id, applyTheme(); }  // Tests
     void requestLanguage(int i) { settings_.language = i, applyTheme(); }
     void requestScroll(float px) { pageScroll_ = px; }  // fuer Screenshots: ganze Seiten nach unten scrollen
     void requestPreview(int steps) { requestedPreview_ = steps; }  // nach der Analyse: bessere Variante zeigen
@@ -251,6 +252,33 @@ private:
     bool card(const char* id, const std::string& title, const std::string& chip, const std::string& desc,
               bool selected);
     bool primaryButton(const char* label, ImVec2 size = ImVec2(0, 0));
+
+    // --- Texturpakete (texture_packs.cpp): eigene Figuren- und Brettbilder, gelten ueberall ---------
+    struct TexturePack {
+        std::string id, name, nameEn, author, error;
+        std::filesystem::path dir;
+        std::map<std::string, std::string> white, black;  // Figuren-id -> Bilddatei
+        std::optional<ImVec4> light, dark;                // Brettfarben
+        std::string board;                                // Brettbild
+    };
+    std::vector<TexturePack> texturePacks_;
+    void reloadTexturePacks();
+    void applyTexturePack();
+    bool texturePackPicker();  // Einstellungen > Aussehen
+
+    // --- Modpacks (modpacks.cpp): mehrere Mods (+ Texturpaket) als Gruppe -----------------------------
+    struct Modpack {
+        std::string id, name, nameEn, description, descriptionEn, error, texture;
+        std::filesystem::path dir;
+        std::vector<std::string> mods;  // Reihenfolge = Rangfolge
+    };
+    std::vector<Modpack> modpacks_;
+    char modpackNameBuf_[48] = {};
+    std::string modpackDeleteConfirm_;
+    void reloadModpacks();
+    bool modpackActive(const Modpack& mp) const;
+    void activateModpack(const Modpack& mp, bool startGame);
+    float modpackSection(float x0, float W, float y);  // Mods-Seite; liefert die naechste freie Zeile
 
     // --- Plugins (plugins_panel.cpp) -----------------------------------------------
     void reloadPlugins();
