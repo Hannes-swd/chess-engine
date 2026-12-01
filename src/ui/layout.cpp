@@ -383,8 +383,15 @@ void GuiApp::drawRightPanel() {
     switch (mode_) {
         case Mode::Play: panelPlay(); break;
         case Mode::Analysis:
-            panelHeader(icon::analysis, tr("Analyse"));
-            tabAnalysis();
+            if (self_.active) {
+                panelHeader(icon::psychology, tr("Selbstanalyse"));
+                gameEndBar();
+                panelSelfAnalysis();
+            } else {
+                panelHeader(icon::analysis, tr("Analyse"));
+                gameEndBar();  // beendete Partie: Ergebnis, Warum, Revanche
+                tabAnalysis();
+            }
             break;
         case Mode::Training:
             panelHeader(icon::training, tr("Training"));

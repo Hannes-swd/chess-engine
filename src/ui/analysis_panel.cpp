@@ -329,6 +329,10 @@ void GuiApp::tabAnalysis() {
         return;
     }
 
+    // Selbstanalyse und Sammlung; nach dem Aufdecken der Vergleich mit Stockfish
+    selfAnalysisButtons();
+    selfComparison();
+
     auto runControls = [&]() {
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::SliderInt("##depth", &analysisDepth_, 4, 24, tr("Suchtiefe %d"));

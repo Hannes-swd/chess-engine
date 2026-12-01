@@ -33,6 +33,7 @@ std::vector<std::pair<const char*, bool AssistSettings::*>> fields() {
         {"darkTheme", &AssistSettings::darkTheme},
         {"sidebarExpanded", &AssistSettings::sidebarExpanded},
         {"autoAnalyse", &AssistSettings::autoAnalyse},
+        {"checkUpdates", &AssistSettings::checkUpdates},
         {"animations", &AssistSettings::animations},
         {"sounds", &AssistSettings::sounds},
         {"premoves", &AssistSettings::premoves},
@@ -72,7 +73,7 @@ bool AssistSettings::sameAssists(const AssistSettings& o) const {
     for (const auto& [name, member] : fields()) {
         const std::string n = name;
         if (n == "coordinates" || n == "darkTheme" || n == "sidebarExpanded" || n == "autoAnalyse" ||
-            n == "animations" || n == "sounds" || n == "premoves")
+            n == "animations" || n == "sounds" || n == "premoves" || n == "checkUpdates")
             continue;
         if (this->*member != o.*member) return false;
     }
@@ -95,6 +96,12 @@ std::string AssistSettings::toJson() const {
         }
         s += "  \"texturePack\": \"" + pack + "\",\n";
     }
+    {
+        std::string skip;  // Versionsnummer: nur harmlose Zeichen
+        for (char ch : skippedVersion)
+            if (ch != '"' && ch != '\\') skip += ch;
+        s += "  \"skippedVersion\": \"" + skip + "\",\n";
+    }
     s += "  \"plugins\": [";
     for (size_t i = 0; i < plugins.size(); ++i) {
         std::string id;
@@ -115,6 +122,7 @@ bool AssistSettings::fromJson(const std::string& text) {
     pieceSet = static_cast<int>(v->getNumber("pieceSet", pieceSet));
     language = static_cast<int>(v->getNumber("language", language));
     texturePack = v->getString("texturePack", texturePack);
+    skippedVersion = v->getString("skippedVersion", skippedVersion);
     if (const json::Value* list = v->find("plugins"); list && list->isArray()) {
         plugins.clear();
         for (const json::Value& e : list->asArray())

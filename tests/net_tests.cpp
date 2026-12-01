@@ -3,6 +3,7 @@
 #include "net/lan.hpp"
 #include "net/qr.hpp"
 #include "net/socket.hpp"
+#include "net/update.hpp"
 #include "net/web_page.hpp"
 
 #include <chrono>
@@ -153,4 +154,36 @@ TEST_CASE(lan_apps_find_each_other_by_broadcast) {
     CHECK(seen || localAddresses().empty());
     a.stop();
     b.stop();
+}
+
+TEST_CASE(update_versions_compare) {
+    CHECK(compareVersions("1.0.0", "1.0.0") == 0);
+    CHECK(compareVersions("v1.2", "1.2.0") == 0);
+    CHECK(compareVersions("1.10.0", "1.9.3") > 0);
+    CHECK(compareVersions("1.0.0", "1.0.1") < 0);
+    CHECK(compareVersions("2.0.0-beta", "2.0.0") < 0);
+    CHECK(compareVersions("v2.0.0", "1.99.99") > 0);
+}
+
+TEST_CASE(update_release_parsing_and_asset_choice) {
+    const std::string json = R"({
+        "tag_name": "v1.1.0", "name": "Version 1.1", "html_url": "https://github.com/x/y/releases/tag/v1.1.0",
+        "prerelease": false, "body": "## Neu\r\n- **Sammlungen**\r\n- Selbstanalyse\r\n",
+        "assets": [
+            {"name": "ChessEngine-android.apk", "size": 90000000, "browser_download_url": "https://github.com/x/y/releases/download/v1.1.0/ChessEngine-android.apk"},
+            {"name": "ChessEngine-1.1.0-win64.zip", "size": 9000000, "browser_download_url": "https://github.com/x/y/releases/download/v1.1.0/ChessEngine-1.1.0-win64.zip"},
+            {"name": "evil.zip", "size": 1, "browser_download_url": "http://not-https.example/evil.zip"}
+        ]})";
+    std::string err;
+    const auto r = parseRelease(json, &err);
+    CHECK(r.has_value());
+    CHECK(r->version == "1.1.0");
+    CHECK(r->assets.size() == 2);  // nur https-Links
+    const ReleaseAsset* win = pickAsset(*r, UpdatePlatform::Windows);
+    const ReleaseAsset* apk = pickAsset(*r, UpdatePlatform::Android);
+    CHECK(win && win->name == "ChessEngine-1.1.0-win64.zip");
+    CHECK(apk && apk->name == "ChessEngine-android.apk");
+    CHECK(plainNotes(r->notes, 200) == "Neu\n• Sammlungen\n• Selbstanalyse");
+    CHECK(!parseRelease(R"({"message": "Not Found"})", &err).has_value());
+    CHECK(err == "Not Found");
 }

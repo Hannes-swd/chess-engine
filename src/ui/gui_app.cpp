@@ -141,6 +141,9 @@ void GuiApp::startNewGame() {
     pendingBot_.reset();
     preview_.reset();
     loadedTags_.clear();
+    gameTitle_.clear();
+    gameCollection_.clear();
+    self_ = {};
     lastMoveTime_ = ImGui::GetTime();
     clock_ = Clock(selectedTimeControl());
     clockHistory_.clear();
@@ -264,6 +267,7 @@ bool GuiApp::commitMove(const Move& m) {
     thinkMs_.push_back(static_cast<int>((ImGui::GetTime() - lastMoveTime_) * 1000.0));
     lastMoveTime_ = ImGui::GetTime();
     applyPluginUi();
+    drawWarnings();
     return true;
 }
 
@@ -474,11 +478,12 @@ void GuiApp::pollJobs() {
         GameAnalysis a = analysisJob_.get();
         if (analysisJobGen_ == generation_) {
             if (a.ok) {
-                analysis_ = std::move(a);
+                if (self_.active) self_.stash = std::move(a);  // Selbstanalyse: noch nicht zeigen
+                else analysis_ = std::move(a);
                 analysisPly_ = analysisJobPly_;
                 if (!savePath_.empty()) savePgn(true);  // gespeicherte Datei mit Bewertungen aktualisieren
                 collectPuzzles();
-                setStatus(tr("Analyse fertig"));
+                setStatus(self_.active ? tr("Stockfish fertig – noch versteckt") : tr("Analyse fertig"));
             } else {
                 setStatus(a.error);
             }
@@ -663,7 +668,8 @@ std::string GuiApp::pgnText() const {
     if (!loadedTags_.empty()) {
         // Geoeffnete Partie: Datum, Namen, Zeit usw. aus der Datei behalten (Ergebnis/FEN setzt toPgn)
         for (const auto& [k, v] : loadedTags_)
-            if (k != "Result" && k != "Annotator" && k != "SetUp" && k != "FEN") tags.emplace_back(k, v);
+            if (k != "Result" && k != "Annotator" && k != "SetUp" && k != "FEN" && k != "Title" && k != "Collection")
+                tags.emplace_back(k, v);
     } else {
         std::string date = env::timestamp().substr(0, 10);
         std::replace(date.begin(), date.end(), '-', '.');
@@ -672,10 +678,14 @@ std::string GuiApp::pgnText() const {
         tags.emplace_back("Black", pgnName(Color::Black));
         if (clock_.control().enabled()) tags.emplace_back("TimeControl", clock_.control().pgnTag());
     }
+    if (!gameTitle_.empty()) tags.emplace_back("Title", gameTitle_);
+    if (!gameCollection_.empty()) tags.emplace_back("Collection", gameCollection_);
     std::vector<std::string> comments;
-    if (analysis_ && analysisPly_ <= game_.ply()) {
-        comments = pgnComments(*analysis_);
-        tags.emplace_back("Annotator", analysis_->engineName);
+    // Waehrend der Selbstanalyse liegt die Engine-Analyse versteckt im Zwischenspeicher
+    const std::optional<GameAnalysis>& ana = analysis_ ? analysis_ : self_.stash;
+    if (ana && analysisPly_ <= game_.ply()) {
+        comments = pgnComments(*ana);
+        tags.emplace_back("Annotator", ana->engineName);
     }
     // Bedenkzeiten als [%emt h:mm:ss] ans Ende jedes Kommentars (liest auch Lichess)
     if (hasThinkTimes()) {
@@ -741,7 +751,11 @@ void GuiApp::frame() {
     // Anfragen aus dem WLAN liegen ueber allem – nach dem Hauptfenster zeichnen (auch bei fruehem return)
     struct InboxLast {
         GuiApp* app;
-        ~InboxLast() { app->drawLanInbox(); }
+        ~InboxLast() {
+            app->drawLanInbox();
+            app->drawCollectDialog();
+            app->drawUpdateCard();
+        }
     } inboxLast{this};
     if (themePending_) {
         themePending_ = false;
@@ -749,6 +763,7 @@ void GuiApp::frame() {
     }
     if (pick_.active && game_.ply() > 0) pick_ = SecretPickPhase{};  // Partie laeuft schon: keine Auswahl mehr
     lanTick();
+    updateTick();
     tickClock();
     pollJobs();
     maybeStartBot();
@@ -794,7 +809,7 @@ void GuiApp::frame() {
         }
     // Nach dem Ende automatisch analysieren, sobald die Engine frei ist
     if (settings_.autoAnalyse && game_.outcome().over() && autoAnalysedGen_ != generation_ && game_.ply() >= 2 &&
-        !engineBusy() && !analysis_) {
+        !engineBusy() && !analysis_ && !self_.stash) {
         autoAnalysedGen_ = generation_;
         startAnalysis();
     }
@@ -933,8 +948,12 @@ void GuiApp::drawBoardArea() {
         premovePos.setSideToMove(opposite(botColor_));
         premovePos.setEnPassant(NoSquare);
     }
-    const Position& pos = preview_ ? preview_->current : premoveMode ? premovePos : viewedPosition();
-    const std::vector<Move> legal = interactive    ? game_.legalMoves()
+    // Selbstanalyse: besseren Zug zeigen – Stellung vor deinem Zug, frei ziehbar
+    const int selfPly = self_.active && self_.guessing && !preview_ ? selfFocusPly() : -1;
+    const Position& selfPos = game_.positionAt(std::max(selfPly, 0));
+    const Position& pos = selfPly >= 0 ? selfPos : preview_ ? preview_->current : premoveMode ? premovePos : viewedPosition();
+    const std::vector<Move> legal = selfPly >= 0   ? selfPos.legalMoves()
+                                    : interactive  ? game_.legalMoves()
                                     : premoveMode ? premovePos.legalMoves()
                                                   : std::vector<Move>{};
 
@@ -982,13 +1001,20 @@ void GuiApp::drawBoardArea() {
                 ov.badgeSquare = r->played.to;
                 ov.badgeQuality = r->quality;
             }
+        // Selbstanalyse: dein Vorschlag fuer den besseren Zug als gruener Pfeil
+        if (self_.active && ply > 0 && selfPly < 0)
+            if (const auto it = self_.marks.find(ply - 1); it != self_.marks.end() && it->second.better)
+                ov.arrows.push_back({*it->second.better, coachArrowColor(1)});
     }
 
     const ImVec2 boardOrigin(origin.x + evalW, origin.y + barH + gap);
     const ImVec2 boardAvail(avail.x - evalW, avail.y - 2 * (barH + gap));
     ov.premove = premove_;
-    if (auto mv = board_.draw(pos, legal, interactive || premoveMode, flipped_, ov, theme_, boardOrigin, boardAvail)) {
-        if (premoveMode) {
+    if (auto mv = board_.draw(pos, legal, interactive || premoveMode || selfPly >= 0, flipped_, ov, theme_, boardOrigin, boardAvail)) {
+        if (selfPly >= 0) {
+            self_.marks[selfPly].better = *mv;
+            self_.guessing = false;
+        } else if (premoveMode) {
             premove_ = *mv;
             setStatus(tr("Zug vorgemerkt – Rechtsklick hebt ihn auf"));
         } else {
@@ -1151,8 +1177,13 @@ void GuiApp::drawResultCard(ImVec2 bmin, ImVec2 bmax) {
     const bool rated = ratedGen_ == generation_ && isRated() && game_.ply() >= 2;
     const float bandH = 86 * s, playersH = 92 * s, eloH = (bot_ ? 78 * s : 0), accH = (analysed || analysisRunning() ? 60 * s : 0);
     // Handy: vier Knoepfe in zwei Reihen statt drei plus Link
-    const float buttonsH = narrow_ ? 40 * s + 8 * s + 40 * s + 8 * s : 40 * s + 34 * s;
-    const float h = bandH + playersH + eloH + accH + 44 * s + 8 * s + buttonsH + pad;
+    const float buttonsH = narrow_ ? 3 * (40 * s + 8 * s) : 40 * s + 34 * s;
+    // Remis: in Alltagssprache erklaeren, wie es dazu kam
+    const DrawInfo why = drawInfo();
+    const std::string whyText = why.what + (why.tip.empty() ? std::string() : "\n" + why.tip);
+    const float whyH = whyText.empty() ? 0.0f
+                                       : f->CalcTextSizeA(14 * s, FLT_MAX, w - 2 * pad - 24 * s, whyText.c_str()).y + 24 * s + 10 * s;
+    const float h = bandH + playersH + whyH + eloH + accH + 44 * s + 8 * s + buttonsH + pad;
     const ImVec2 min((bmin.x + bmax.x - w) * 0.5f, std::max(bmin.y + 8 * s, (bmin.y + bmax.y - h) * 0.5f));
     const ImVec2 max(min.x + w, min.y + h);
 
@@ -1199,6 +1230,16 @@ void GuiApp::drawResultCard(ImVec2 bmin, ImVec2 bmax) {
         player(Color::Black, false);
     }
     float y = min.y + bandH + playersH;
+    if (whyH > 0) {
+        const ImVec2 a(min.x + pad, y), b(max.x - pad, y + whyH - 10 * s);
+        theme_.box(dl, a, b, c.bg, 1.5f);
+        dl->AddText(f, 14 * s, ImVec2(a.x + 12 * s, a.y + 12 * s), Theme::u32(c.text), why.what.c_str(), nullptr, b.x - a.x - 24 * s);
+        if (!why.tip.empty()) {
+            const float wy = a.y + 12 * s + f->CalcTextSizeA(14 * s, FLT_MAX, b.x - a.x - 24 * s, why.what.c_str()).y + 4 * s;
+            dl->AddText(f, 14 * s, ImVec2(a.x + 12 * s, wy), Theme::u32(c.accent), why.tip.c_str(), nullptr, b.x - a.x - 24 * s);
+        }
+        y += whyH;
+    }
 
     // --- Elo: vorher -> nachher, Aenderung gross -------------------------------------------------
     if (bot_) {
@@ -1287,6 +1328,13 @@ void GuiApp::drawResultCard(ImVec2 bmin, ImVec2 bmax) {
     const std::string lReplay = std::string(icon::playCircle) + " " + tr("Nachspielen");
     const std::string lAnalysis = std::string(icon::analysis) + " " + tr("Analyse");
     const std::string lNew = std::string(icon::add) + " " + tr("Neu");
+    auto doCollect = [&] { openCollectDialog(); };
+    auto doSelf = [&] {
+        resultDismissed_ = true;
+        startSelfAnalysis();
+    };
+    const std::string lCollect = std::string(icon::star) + " " + tr("Sammlung");
+    const std::string lSelf = std::string(icon::psychology) + " " + tr("Selbstanalyse");
     if (narrow_) {
         const float bw = (w - 2 * pad - 8 * s) / 2;
         ImGui::SetCursorScreenPos(ImVec2(min.x + pad, y));
@@ -1298,6 +1346,11 @@ void GuiApp::drawResultCard(ImVec2 bmin, ImVec2 bmax) {
         if (ImGui::Button(lNew.c_str(), ImVec2(bw, 40 * s))) doNew();
         ImGui::SameLine(0, 8 * s);
         if (ImGui::Button((std::string(icon::home) + " " + tr("Start")).c_str(), ImVec2(bw, 40 * s))) doHome();
+        y += 40 * s + 8 * s;
+        ImGui::SetCursorScreenPos(ImVec2(min.x + pad, y));
+        if (ImGui::Button(lCollect.c_str(), ImVec2(bw, 40 * s))) doCollect();
+        ImGui::SameLine(0, 8 * s);
+        if (ImGui::Button(lSelf.c_str(), ImVec2(bw, 40 * s))) doSelf();
         ImGui::PopFont();
     } else {
         // "Nachspielen" ist das laengste Wort: etwas breiter, "Neu" schmaler
@@ -1316,7 +1369,20 @@ void GuiApp::drawResultCard(ImVec2 bmin, ImVec2 bmax) {
         ImGui::SetCursorScreenPos(ImVec2(min.x + pad, y));
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-        if (ImGui::Button((std::string(icon::prev) + "  " + tr("Zurück zur Startseite")).c_str())) doHome();
+        // Drei Text-Links in gleich breiten Spalten: Start | Sammlung | Selbstanalyse
+        // Breite nach Textlaenge, der Rest gleichmaessig verteilt
+        const std::string lHome = std::string(icon::home) + " " + tr("Start");
+        const float fp = 2 * ImGui::GetStyle().FramePadding.x;
+        const float need[3] = {ImGui::CalcTextSize(lHome.c_str()).x + fp, ImGui::CalcTextSize(lCollect.c_str()).x + fp,
+                               ImGui::CalcTextSize(lSelf.c_str()).x + fp};
+        const float extra = std::max(0.0f, (w - 2 * pad - 2 * 4 * s - need[0] - need[1] - need[2]) / 3);
+        if (ImGui::Button(lHome.c_str(), ImVec2(need[0] + extra, 0))) doHome();
+        ImGui::SameLine(0, 4 * s);
+        if (ImGui::Button(lCollect.c_str(), ImVec2(need[1] + extra, 0))) doCollect();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Gute Partie mit Namen in eine Sammlung legen"));
+        ImGui::SameLine(0, 4 * s);
+        if (ImGui::Button(lSelf.c_str(), ImVec2(need[2] + extra, 0))) doSelf();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Erst selbst einschätzen, wo du Fehler gemacht hast – dann mit Stockfish vergleichen"));
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
     }
@@ -1655,6 +1721,8 @@ bool GuiApp::settingsPart(int part) {
     } else {
         ImGui::PopTextWrapPos();
     }
+
+    updateSettingsSection();
 
     ImGui::Dummy(ImVec2(0, 4 * s));
     ImGui::TextDisabled("%s", tr("Wird automatisch gespeichert."));

@@ -36,6 +36,11 @@ val chessAssets = tasks.register("chessAssets") {
     }
 }
 
+// Versionsnummer aus der VERSION-Datei im Projektordner (dieselbe wie am PC)
+val chessVersion = File(rootDir.parentFile, "VERSION").readText().trim()
+val chessVersionCode = chessVersion.split(".").map { it.filter(Char::isDigit).ifEmpty { "0" }.toInt() }
+    .let { (it.getOrElse(0) { 0 } * 10000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
+
 android {
     namespace = "de.chessengine.app"
     compileSdk = 36
@@ -45,8 +50,8 @@ android {
         applicationId = "de.chessengine.app"
         minSdk = 30  // Android 11: Bild-Decoder des Systems fuer Plugin-Icons und Figurenbilder
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = chessVersionCode
+        versionName = chessVersion
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_STL=c++_static", "-DCHESS_BUILD_GUI=ON")

@@ -69,6 +69,8 @@ void GuiApp::scanSavedGames() {
         g.white = rec->tag("White");
         g.black = rec->tag("Black");
         g.result = rec->tag("Result");
+        g.title = rec->tag("Title");
+        g.collection = rec->tag("Collection");
         g.date = displayDate(path, rec->tag("Date"));
         g.moves = static_cast<int>(rec->moves.size() + 1) / 2;
         if (const OpeningMatch m = identifyOpening(rec->moves); m.opening && rec->tag("FEN").empty())
@@ -80,6 +82,11 @@ void GuiApp::scanSavedGames() {
             g.countsYou = qualityCountsFromComments(*rec, side);
         }        savedGames_.push_back(std::move(g));
     }
+    if (sandbox_ && demoCollection_)
+        for (size_t i = 0; i < savedGames_.size() && i < 3; ++i) {
+            savedGames_[i].collection = i < 2 ? "Meine besten Partien" : "Taktik";
+            savedGames_[i].title = i == 0 ? "Remis nach langem Kampf" : i == 1 ? "Schneller Sieg" : "Damenopfer";
+        }
 }
 
 bool GuiApp::openPgn(const std::string& text, const fs::path& path) {
@@ -104,6 +111,8 @@ bool GuiApp::openPgn(const std::string& text, const fs::path& path) {
         gamePlugins_.clear();
         endSoundGen_ = generation_;  // kein Schlussakkord beim Oeffnen
         loadedTags_ = rec->tags;
+        gameTitle_ = rec->tag("Title");
+        gameCollection_ = rec->tag("Collection");
         thinkMs_.clear();  // Bedenkzeiten aus [%emt], falls die Datei welche hat
         for (const PlyFact& pf : plyFactsFromComments(*rec)) thinkMs_.push_back(pf.thinkMs);
         savePath_ = path;
@@ -237,6 +246,7 @@ void GuiApp::pageGames() {
         }
     }
     y += ImGui::GetFrameHeight() + 12 * s + (narrow_ ? ImGui::GetFrameHeight() + 8 * s : 0.0f);
+    y = collectionChips(pf.x0, mainW, y);  // Sammlungen als Filter (nur wenn es welche gibt)
 
     std::vector<size_t> shown;
     {
@@ -244,9 +254,10 @@ void GuiApp::pageGames() {
         for (char& ch : q) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         for (size_t i = 0; i < savedGames_.size(); ++i) {
             const SavedGame& g = savedGames_[i];
+            if (!gamesCollection_.empty() && g.collection != gamesCollection_) continue;
             if (!q.empty()) {
                 std::string hay = g.white + " " + g.black + " " + displayPlayer(g.white) + " " + displayPlayer(g.black) + " " +
-                                  g.opening + " " + localizedOpeningName(g.opening, true) + " " + g.date;
+                                  g.opening + " " + localizedOpeningName(g.opening, true) + " " + g.date + " " + g.title + " " + g.collection;
                 for (char& ch : hay) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                 if (hay.find(q) == std::string::npos) continue;
             }
@@ -329,8 +340,17 @@ void GuiApp::pageGames() {
                         Theme::u32(txt), (name.empty() ? std::string("?") : displayPlayer(name)).c_str());
         };
         dl->PushClipRect(ImVec2(colPlayers, ry), ImVec2((narrow_ ? colAcc : colOpen) - 10 * s, ry + rowH), true);
-        who(g.white, true, my - 10 * s);
-        who(g.black, false, my + 10 * s);
+        if (!g.title.empty()) {
+            // Partie aus einer Sammlung: Stern und Name, darunter klein die Spieler
+            Theme::glyphCentered(dl, theme_.body, 15 * s, ImVec2(colPlayers + 6 * s, my - 10 * s), Theme::u32(sel ? txt : c.accent),
+                                 icon::star);
+            dl->AddText(sf, 14.5f * s, ImVec2(colPlayers + 18 * s, my - 19 * s), Theme::u32(txt), g.title.c_str());
+            const std::string players = displayPlayer(g.white) + " – " + displayPlayer(g.black);
+            dl->AddText(f, 13 * s, ImVec2(colPlayers + 18 * s, my + 3 * s), Theme::u32(mut), players.c_str());
+        } else {
+            who(g.white, true, my - 10 * s);
+            who(g.black, false, my + 10 * s);
+        }
         dl->PopClipRect();
         if (!narrow_) {
             dl->PushClipRect(ImVec2(colOpen, ry), ImVec2(colMoves - 10 * s, ry + rowH), true);
@@ -387,7 +407,8 @@ void GuiApp::pageGames() {
             }
             drawMiniBoard(dl, it->second, ImVec2(sx + pad, sy + pad), board);
             float ty = sy + pad + board + 14 * s;
-            const std::string names = displayPlayer(sel->white) + "  –  " + displayPlayer(sel->black);
+            // Mit Namen aus einer Sammlung: der Name oben, die Spieler darunter in der Ergebniszeile
+            const std::string names = !sel->title.empty() ? sel->title : displayPlayer(sel->white) + "  –  " + displayPlayer(sel->black);
             dl->PushClipRect(ImVec2(sx, sy), ImVec2(sx + sideW - pad, sy + h), true);
             dl->AddText(sf, 17 * s, ImVec2(sx + pad, ty), Theme::u32(c.text), names.c_str());
             ty += 26 * s;
@@ -398,13 +419,25 @@ void GuiApp::pageGames() {
             if (!sel->opening.empty())
                 dl->AddText(f, 14.5f * s, ImVec2(sx + pad, ty), Theme::u32(c.textMuted), localizedOpeningName(sel->opening, english()).c_str());
             ty += 22 * s;
-            dl->AddText(f, 14.5f * s, ImVec2(sx + pad, ty), Theme::u32(c.textMuted), sel->date.c_str());
+            const std::string when = sel->collection.empty() ? sel->date : sel->date + "   " + std::string(icon::star) + " " + sel->collection;
+            dl->AddText(f, 14.5f * s, ImVec2(sx + pad, ty), Theme::u32(c.textMuted), when.c_str());
             dl->PopClipRect();
             ImGui::SetCursorScreenPos(ImVec2(sx + pad, sy + h - pad - 46 * s));
             ImGui::PushFont(theme_.strong, 0.0f);
-            if (primaryButton((std::string(icon::analysis) + "  " + tr("Öffnen und analysieren")).c_str(), ImVec2(board, 46 * s)))
+            if (primaryButton((std::string(icon::analysis) + "  " + tr("Öffnen und analysieren")).c_str(), ImVec2(board - 54 * s, 46 * s)))
                 openSavedGame(sel->path);
             ImGui::PopFont();
+            // Stern: Partie oeffnen und in eine Sammlung legen (oder umbenennen)
+            ImGui::SameLine(0, 8 * s);
+            ImGui::PushStyleColor(ImGuiCol_Text, sel->collection.empty() ? c.text : c.accent);
+            const fs::path selPath = sel->path;
+            if (ImGui::Button((std::string(icon::star) + "##collect").c_str(), ImVec2(46 * s, 46 * s))) {
+                openSavedGame(selPath);
+                openCollectDialog();
+            }
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", sel->collection.empty() ? tr("In eine Sammlung legen") : (tr("In „") + sel->collection + "“").c_str());
         } else {
             dl->AddText(f, 15 * s, ImVec2(sx + pad, sy + pad), Theme::u32(c.textMuted), tr("Wähle links eine Partie."));
         }

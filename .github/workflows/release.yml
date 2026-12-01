@@ -1,0 +1,49 @@
+name: Release
+
+# Ein Tag wie "v1.1.0" pushen -> dieser Ablauf baut das Windows-Paket und legt einen GitHub-Release an.
+# Die App vergleicht ihre Version (Datei VERSION) mit dem neuesten Release und schlaegt das Update vor.
+#
+# Die Android-APK wird NICHT hier gebaut: Android installiert ein Update nur, wenn die APK mit demselben
+# Schluessel signiert ist wie die installierte App. Deshalb die APK am eigenen PC bauen
+# (tools/make_release.ps1) und von Hand an den Release haengen.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version pruefen (Tag = VERSION-Datei)
+        shell: pwsh
+        run: |
+          $file = (Get-Content VERSION -First 1).Trim()
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          if ($file -ne $tag) { throw "Tag $tag passt nicht zur VERSION-Datei ($file)" }
+
+      - name: Konfigurieren
+        run: cmake -S . -B build -A x64
+
+      - name: Bauen
+        run: cmake --build build --config Release --parallel
+
+      - name: Tests
+        run: |
+          build/Release/chess_tests.exe
+          build/Release/chess_ui_tests.exe
+
+      - name: Paket (ZIP)
+        run: cmake --build build --config Release --target package
+
+      - name: Release anlegen
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/ChessEngine-*-win64.zip
+          generate_release_notes: true

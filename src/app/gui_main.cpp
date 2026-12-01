@@ -110,6 +110,13 @@ int main(int argc, char** argv) {
     bool lanInvite = false, lanGuestWhite = false, sandboxOnly = false, lanAccept = false;
     std::string lanChallenge;
     bool secretRandom = false;
+    int selfStage = 0;
+    bool collect = false;
+    bool hotseat = false;
+    bool demoCollection = false;
+    bool updateDemo = false;
+    bool updateCheck = false;
+    std::string updateZip;
     int shotFrames = 0;  // Screenshot fruehestens nach so vielen Bildern (WLAN-Tests brauchen ein paar Sekunden)
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -147,6 +154,13 @@ int main(int argc, char** argv) {
         else if (a == "--lan-challenge" && i + 1 < argc) lanChallenge = argv[++i];
         else if (a == "--lan-accept") lanAccept = true;
         else if (a == "--secret-random") secretRandom = true;
+        else if (a == "--self" && i + 1 < argc) selfStage = std::atoi(argv[++i]);  // Selbstanalyse 1..3
+        else if (a == "--collect") collect = true;
+        else if (a == "--hotseat") hotseat = true;
+        else if (a == "--demo-collection") demoCollection = true;
+        else if (a == "--update-demo") updateDemo = true;
+        else if (a == "--update-check") updateCheck = true;
+        else if (a == "--update-from-zip" && i + 1 < argc) updateZip = argv[++i];
         else if (a == "--screenshot-frames" && i + 1 < argc) shotFrames = std::atoi(argv[++i]);
         else if (a == "--lan-url-file" && i + 1 < argc) lanUrlFile = argv[++i];
         else if (a == "--sandbox") sandboxOnly = true;
@@ -239,6 +253,7 @@ int main(int argc, char** argv) {
         if (newBot) app.requestNewBot();
         if (secretRandom) app.requestSecretAutoPick();
         // Plugins zuerst: WLAN-Partie und --moves laufen dann schon mit ihnen
+        if (pluginList == "none") app.requestPlugins({}), pluginList.clear();  // ohne Mods
         if (!pluginList.empty()) {
             std::vector<std::string> ids;
             size_t start = 0;
@@ -251,6 +266,8 @@ int main(int argc, char** argv) {
             }
             app.requestPlugins(ids);
         }
+        if (hotseat) app.requestHotseat();
+        if (demoCollection) app.requestDemoCollection();
         if (!lanName.empty() || lanInvite) app.requestLan(lanName, lanInvite, lanGuestWhite);  // vor --moves: Zuege gehen in die WLAN-Partie
         if (!lanChallenge.empty() || lanAccept) app.requestLanAuto(lanChallenge, lanAccept);
         if (!demoMoves.empty() || demoAnalyse) app.demo(demoMoves, demoAnalyse);
@@ -266,6 +283,11 @@ int main(int argc, char** argv) {
     if (practice >= 0) app.requestPractice(practice);
         bool lanUrlWritten = false;
         if (view >= 0) app.requestView(view);
+        if (selfStage > 0) app.requestSelf(selfStage);
+        if (collect) app.requestCollect();
+        if (updateDemo) app.requestUpdateCard();
+        if (updateCheck) app.requestUpdateCheck();
+        if (!updateZip.empty()) app.requestUpdateFromZip(updateZip);
         int frameCount = 0;
         bool running = true;
         while (running) {

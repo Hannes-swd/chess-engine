@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
+    <!-- Updates in der App: geladene APK an den Installer von Android geben (du bestaetigst mit "Installieren") -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
@@ -32,5 +35,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Gibt nur die geladene Update-APK an den Installer weiter (nicht von aussen erreichbar) -->
+        <provider
+            android:name="de.chessengine.app.UpdateProvider"
+            android:authorities="de.chessengine.app.update"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

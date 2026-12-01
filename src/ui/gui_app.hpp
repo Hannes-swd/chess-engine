@@ -12,6 +12,7 @@
 #include "engine/uci_engine.hpp"
 #include "net/lan.hpp"
 #include "net/qr.hpp"
+#include "net/update.hpp"
 #include "ui/board_view.hpp"
 #include "ui/image_cache.hpp"
 #include "plugins/lua_plugin.hpp"
@@ -78,6 +79,32 @@ public:
         botEditOpen_ = true;
     }
     void requestNewBot() { createOwnBot(); }  // Tests: eigenen Bot anlegen (im Testmodus nicht gespeichert)
+    void requestCollect() { openCollectDialog(); }  // Tests: Sammlungs-Dialog zeigen
+    void requestUpdateCard() { requestUpdateDemo(); }  // Tests: Update-Hinweis zeigen
+    void requestUpdateCheck() { startUpdateCheck(true); }  // Tests: echte Abfrage bei GitHub
+    void requestUpdateFromZip(const std::string& zip) { upd_.zip = std::filesystem::path(reinterpret_cast<const char8_t*>(zip.c_str())); finishUpdate(); }  // Tests: Installation
+    bool demoCollection_ = false;  // Tests: die ersten Partien als Sammlung zeigen (nur im Speicher)
+    void requestDemoCollection() { demoCollection_ = true; }
+    void requestHotseat() {  // Tests: ohne Bot (zu zweit an einem Geraet)
+        selectedProfile_ = -1;
+        startNewGame();
+    }
+    // Tests: 1 Selbstanalyse starten, 2 dazu Beispiel-Einschaetzungen, 3 danach aufdecken
+    void requestSelf(int stage) {
+        const int keepView = view_;
+        startSelfAnalysis();
+        if (stage >= 2)
+            for (int p = 0; p < game_.ply(); ++p) {
+                SelfMark& m = self_.marks[p];
+                m.verdict = 1 + p % 3;
+                if (m.verdict == 3) {
+                    const auto legal = game_.positionAt(p).legalMoves();
+                    if (!legal.empty()) m.better = legal.front();
+                }
+            }
+        if (stage >= 3) revealSelfAnalysis();
+        if (keepView >= 0) setView(keepView);
+    }
     void requestOpen(const std::string& path) { openSavedGame(std::filesystem::path(path)); }
     void requestSidebar(bool expanded) { settings_.sidebarExpanded = expanded; }
     void requestPlugins(const std::vector<std::string>& ids) {  // fuer Screenshots: Plugins aktivieren
@@ -279,6 +306,75 @@ private:
     bool modpackActive(const Modpack& mp) const;
     void activateModpack(const Modpack& mp, bool startGame);
     float modpackSection(float x0, float W, float y);  // Mods-Seite; liefert die naechste freie Zeile
+
+    // --- Updates (updater.cpp): neues GitHub-Release vorschlagen und installieren ---------------------
+    struct UpdateState {
+        std::future<std::string> check;          // Antwort von GitHub (JSON), leer bei Fehler
+        std::shared_ptr<std::string> checkError = std::make_shared<std::string>();
+        bool checking = false, manual = false, started = false;
+        std::optional<net::Release> latest;      // neuer als diese Version
+        std::string status;                      // Zeile in den Einstellungen
+        bool show = false;                       // Hinweis-Karte zeigen
+        std::future<std::string> download;       // leer = fertig, sonst Fehlertext
+        std::shared_ptr<std::atomic<long long>> done = std::make_shared<std::atomic<long long>>(0);
+        std::shared_ptr<std::atomic<long long>> total = std::make_shared<std::atomic<long long>>(0);
+        bool downloading = false;
+        std::filesystem::path zip;
+        bool waitPermission = false;   // Android: wartet auf "Unbekannte Apps installieren"
+        bool installerOpened = false;  // Android: Installer ist offen, du tippst "Installieren"
+        double permCheckAt = 0;
+    } upd_;
+    void startUpdateCheck(bool manual);
+    void updateTick();
+    void drawUpdateCard();
+    void beginUpdate();             // Windows: ZIP laden und ersetzen; Android: APK im Browser
+    void finishUpdate();            // Windows: Skript starten, App beenden
+    void updateSettingsSection();
+    void requestUpdateDemo();       // Tests: Karte mit einem erfundenen Release zeigen
+
+    // --- Warum Remis? (draw_help.cpp) ---------------------------------------------------------------
+    struct DrawInfo {
+        std::string what, tip;  // Erklaerung in Alltagssprache, Tipp fuers naechste Mal
+        int showView = -1;      // Ansicht, an der das Remis begann (-1 = keine)
+    };
+    DrawInfo drawInfo() const;
+    void drawWarnings();        // nach jedem Zug: vor Wiederholung und 50-Zuege-Regel warnen
+    void gameEndBar();          // Analyse-Panel: Ergebnis, Warum, Revanche/Neue Partie
+
+    // --- Sammlungen (collections.cpp): gute Partien mit Namen in eine Sammlung legen ---------------
+    // Gespeichert als PGN-Tags [Title "..."] und [Collection "..."] in der Partiedatei selbst.
+    std::string gameTitle_, gameCollection_;
+    bool collectRequest_ = false;      // Dialog im naechsten Frame oeffnen
+    char collectTitle_[96] = {};
+    char collectName_[64] = {};
+    std::string gamesCollection_;      // Filter auf der Seite Partien ("" = alle)
+    bool canCollect() const;
+    void openCollectDialog();
+    void drawCollectDialog();
+    std::vector<std::pair<std::string, int>> collections() const;  // Name, Anzahl Partien
+    float collectionChips(float x0, float W, float y);              // Partien-Seite: Filter-Chips
+
+    // --- Selbstanalyse (self_analysis.cpp): erst selbst einschaetzen, dann mit Stockfish vergleichen ---
+    struct SelfMark {
+        int verdict = 0;               // 0 offen, 1 gut, 2 unsicher, 3 Fehler
+        std::optional<Move> better;    // dein Vorschlag fuer einen besseren Zug
+    };
+    struct SelfAnalysis {
+        bool active = false;           // Engine verborgen, du bewertest
+        bool revealed = false;         // Vergleich mit Stockfish
+        bool guessing = false;         // Brett zeigt die Stellung vor dem Zug: besseren Zug ziehen
+        std::map<int, SelfMark> marks; // Halbzug-Index (0 = erster Zug) -> deine Einschaetzung
+        std::optional<GameAnalysis> stash;  // verborgene Engine-Analyse
+        int side = -1;                 // -1 beide Seiten, sonst 0 Weiss / 1 Schwarz
+    } self_;
+    bool selfAnalysisAvailable() const { return game_.ply() >= 2 && !gameInProgress(); }
+    void startSelfAnalysis();
+    void revealSelfAnalysis();
+    void panelSelfAnalysis();          // rechtes Panel waehrend der Selbstanalyse
+    void selfComparison();             // nach dem Aufdecken: oben im Analyse-Panel
+    bool selfMovesOf(int ply) const;   // gehoert dieser Halbzug zur bewerteten Seite?
+    int selfFocusPly() const;          // der Zug, den du gerade einschaetzt (-1 = keiner)
+    void selfAnalysisButtons();        // Analyse-Panel: "Selbst analysieren" und "In Sammlung"
 
     // --- Plugins (plugins_panel.cpp) -----------------------------------------------
     void reloadPlugins();
@@ -726,6 +822,7 @@ private:
     struct SavedGame {
         std::filesystem::path path;
         std::string white, black, result, date, opening;
+        std::string title, collection;  // aus [Title] und [Collection] (Sammlungen)
         int moves = 0;
         std::optional<double> accuracyYou;  // nur mit Bewertungen und wenn "Du" mitgespielt hat
         std::array<int, kQualityCount> countsYou{};

@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.20)
 project(ChessEngine LANGUAGES C CXX)
 
+# Versionsnummer: eine Quelle fuer PC und Android (VERSION-Datei). Die App vergleicht sie mit dem
+# neuesten GitHub-Release und schlaegt ein Update vor, wenn dort eine hoehere Nummer steht.
+file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" CHESS_VERSION LIMIT_COUNT 1)
+string(STRIP "${CHESS_VERSION}" CHESS_VERSION)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
+add_compile_definitions(CHESS_VERSION="${CHESS_VERSION}")
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -68,13 +75,14 @@ add_library(chess_net STATIC
     src/net/lan.cpp
     src/net/qr.cpp
     src/net/web_page.cpp
+    src/net/update.cpp
 )
 target_include_directories(chess_net PUBLIC src)
 if(WIN32)
     target_link_libraries(chess_net PUBLIC ws2_32 iphlpapi)
 endif()
 find_package(Threads REQUIRED)
-target_link_libraries(chess_net PUBLIC Threads::Threads)
+target_link_libraries(chess_net PUBLIC Threads::Threads chess_engine)  # chess_engine: JSON-Leser (Updates)
 chess_warnings(chess_net)
 
 add_library(chess_plugins STATIC src/plugins/lua_plugin.cpp)
@@ -158,6 +166,10 @@ if(CHESS_BUILD_GUI)
         src/ui/simple_flow.cpp
         src/ui/texture_packs.cpp
         src/ui/modpacks.cpp
+        src/ui/collections.cpp
+        src/ui/self_analysis.cpp
+        src/ui/draw_help.cpp
+        src/ui/updater.cpp
     )
     if(ANDROID)
         # Android: das Programm ist libmain.so, gestartet von SDLActivity (android/app)
@@ -167,7 +179,7 @@ if(CHESS_BUILD_GUI)
         return()  # Rest (Kopieren, Tests, Paket) betrifft nur den PC
     endif()
     add_executable(chessengine_gui WIN32 ${CHESS_GUI_SOURCES})
-    target_link_libraries(chessengine_gui PRIVATE chess_plugins chess_net imgui SDL2::SDL2main SDL2::SDL2-static windowscodecs ole32)
+    target_link_libraries(chessengine_gui PRIVATE chess_plugins chess_net imgui SDL2::SDL2main SDL2::SDL2-static windowscodecs ole32 winhttp)
     chess_warnings(chessengine_gui)
     add_custom_command(TARGET chessengine_gui POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E rm -rf $<TARGET_FILE_DIR:chessengine_gui>/bots
@@ -235,7 +247,7 @@ if(CHESS_BUILD_GUI)
     install(FILES packaging/engines-LIESMICH.txt DESTINATION engines RENAME LIESMICH.txt)
     set(CPACK_GENERATOR ZIP)
     set(CPACK_PACKAGE_NAME ChessEngine)
-    set(CPACK_PACKAGE_VERSION 1.0.0)
+    set(CPACK_PACKAGE_VERSION ${CHESS_VERSION})
     set(CPACK_PACKAGE_FILE_NAME "ChessEngine-${CPACK_PACKAGE_VERSION}-win64")
     set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
     include(CPack)

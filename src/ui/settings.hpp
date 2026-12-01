@@ -37,11 +37,13 @@ struct AssistSettings {
     bool animations = true;       // Figuren gleiten statt zu springen
     bool sounds = true;           // Klang fuer Zug, Schlag, Schach, Zeitnot
     bool premoves = true;         // Zug vormerken, waehrend der Bot denkt
+    bool checkUpdates = true;     // beim Start nach einem neuen GitHub-Release schauen
     int boardTheme = 0;           // Index in Theme::boardThemes()
     int language = 0;             // 0 Deutsch, 1 Englisch
     int pieceSet = 0;             // 0 Klassisch, 1 Diagramm, 2 Buchstaben
     std::vector<std::string> plugins;  // aktive Plugins (Ordnernamen)
     std::string texturePack;           // gewaehltes Texturpaket (Ordnername), leer = keins
+    std::string skippedVersion;        // diese Update-Version nicht mehr vorschlagen
 
     static AssistSettings learning();  // alles an
     static AssistSettings standard();  // Voreinstellung

@@ -140,6 +140,13 @@ bool GuiApp::handleBack() {
         practiceCat_ = -1;
         return true;
     }
+    if (mode_ == Mode::Analysis && bot_ && game_.outcome().over()) {  // Analyse nach der Partie -> Ergebnis
+        mode_ = Mode::Play;
+        playTab_ = 1;
+        view_ = -1;
+        resultDismissed_ = false;
+        return true;
+    }
     if (mode_ != Mode::Home) {
         mode_ = Mode::Home;
         return true;
