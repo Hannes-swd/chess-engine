@@ -329,8 +329,11 @@ void GuiApp::tabAnalysis() {
         return;
     }
 
-    // Selbstanalyse und Sammlung; nach dem Aufdecken der Vergleich mit Stockfish
-    selfAnalysisButtons();
+    // Beendete Partie: Ergebnis, Warum, Revanche (Handy: eine Zeile)
+    gameEndBar();
+    // Selbstanalyse und Sammlung; Handy: erst unter der Kurve, damit der Coach oben Platz hat
+    const bool buttonsLate = narrow_ && analysis_.has_value();
+    if (!buttonsLate) selfAnalysisButtons();
     selfComparison();
 
     auto runControls = [&]() {
@@ -378,6 +381,10 @@ void GuiApp::tabAnalysis() {
     drawEvalGraph(118 * s);
     // Darunter, auf derselben Zeitachse: Zug-Streifen, Material, Bedenkzeit
     drawMoveStrip(12 * s);
+    if (buttonsLate) {
+        ImGui::Dummy(ImVec2(0, 6 * s));
+        selfAnalysisButtons();
+    }
 
     // --- Zeitraffer ------------------------------------------------------------------
     {

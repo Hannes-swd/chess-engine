@@ -90,6 +90,7 @@ void GuiApp::panelSelfAnalysis() {
     const float s = theme_.scale;
     const int n = game_.ply();
     ImGui::BeginChild("##self", ImVec2(0, 0), ImGuiChildFlags_None);
+    gameEndBar();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImFont* hf = theme_.heading ? theme_.heading : ImGui::GetFont();
     ImFont* f = ImGui::GetFont();
@@ -269,6 +270,7 @@ void GuiApp::panelSelfAnalysis() {
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     (void)hf;
+    touchScroll();  // Handy: Wischen scrollt
     ImGui::EndChild();
 }
 

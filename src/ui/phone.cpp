@@ -212,7 +212,9 @@ void GuiApp::framePhone(ImVec2 full) {
     } else {
         // Brett oben (so breit wie der Bildschirm), darunter das Panel zum Bereich
         const float barsH = 2 * (34.0f + 8.0f) * s;
-        const float boardH = zen_ ? bodyH : std::min(bodyH * 0.60f, full.x + barsH + 12 * s);
+        // Analyse: Brett etwas kleiner, damit Coach, Kurve und Zeiten Platz haben
+        const float boardShare = mode_ == Mode::Analysis ? 0.47f : 0.60f;
+        const float boardH = zen_ ? bodyH : std::min(bodyH * boardShare, full.x + barsH + 12 * s);
         ImGui::SetCursorPos(ImVec2(0, topH));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * s, 6 * s));
         ImGui::BeginChild("##boardarea", ImVec2(full.x, boardH), ImGuiChildFlags_AlwaysUseWindowPadding, still);

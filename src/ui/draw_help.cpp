@@ -127,9 +127,51 @@ void GuiApp::gameEndBar() {
     const float pad = 12 * s;
 
     std::string title = resultTitle(out);
-    // Handy: kompakt (Erklaerung steht in der Ergebnis-Karte), sonst mit Warum und Stelle
-    DrawInfo why = drawInfo();
-    if (narrow_) why = DrawInfo{};
+    auto toResult = [&] {
+        mode_ = Mode::Play;
+        playTab_ = 1;
+        view_ = -1;
+        preview_.reset();
+        resultDismissed_ = false;
+    };
+    auto again = [&] {
+        if (bot_) {  // Revanche: gleicher Gegner, Farben getauscht
+            selectedProfile_ = activeProfile_;
+            if (colorChoice_ == 0) colorChoice_ = 1;
+            else if (colorChoice_ == 1) colorChoice_ = 0;
+            startNewGame();
+            mode_ = Mode::Play;
+            playTab_ = 1;
+        } else {
+            newGameChoice();
+        }
+    };
+    if (narrow_) {
+        // Handy: eine Zeile – Ergebnis links, "Ergebnis" und "Revanche" rechts (die Erklaerung steht in der Karte)
+        const float rowH = ImGui::GetFrameHeight() + 12 * s;
+        const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + W, a.y + rowH);
+        theme_.box(dl, a, b, c.surfaceRaised, 1.5f);
+        const std::string lAgain = std::string(bot_ ? icon::refresh : icon::add) + " " + (bot_ ? tr("Revanche") : tr("Neu"));
+        const float fp = 2 * ImGui::GetStyle().FramePadding.x;
+        const float wAgain = ImGui::CalcTextSize(lAgain.c_str()).x + fp, wBack = ImGui::CalcTextSize(icon::back).x + fp + 8 * s;
+        const float bx = b.x - 6 * s - wAgain - 6 * s - wBack;
+        dl->PushClipRect(a, ImVec2(bx - 6 * s, b.y), true);
+        std::string head = title + (tr(out.reason).empty() ? "" : " · " + tr(out.reason));
+        if (sf->CalcTextSizeA(14.5f * s, FLT_MAX, 0.0f, head.c_str()).x > bx - 16 * s - a.x) head = title;  // zu lang: nur "Verloren"
+        dl->AddText(sf, 14.5f * s, ImVec2(a.x + 10 * s, a.y + (rowH - 14.5f * s) * 0.5f - 1 * s), Theme::u32(c.text), head.c_str());
+        dl->PopClipRect();
+        ImGui::SetCursorScreenPos(ImVec2(bx, a.y + 6 * s));
+        if (ImGui::Button((std::string(icon::back) + "##res").c_str(), ImVec2(wBack, 0))) toResult();
+        ImGui::SameLine(0, 6 * s);
+        ImGui::PushFont(theme_.strong, 0.0f);
+        if (primaryButton(lAgain.c_str(), ImVec2(wAgain, ImGui::GetFrameHeight()))) again();
+        ImGui::PopFont();
+        ImGui::SetCursorScreenPos(ImVec2(a.x, b.y + 8 * s));
+        ImGui::Dummy(ImVec2(W, 0));
+        return;
+    }
+    // Mit Warum und Stelle (Handy: siehe oben)
+    const DrawInfo why = drawInfo();
     const std::string sub = tr(out.reason);
     const float wrapW = W - 2 * pad;
     const float whyH = why.what.empty() ? 0.0f : f->CalcTextSizeA(13.5f * s, FLT_MAX, wrapW, why.what.c_str()).y + 6 * s;
@@ -172,29 +214,13 @@ void GuiApp::gameEndBar() {
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
     const bool rematch = bot_ != nullptr;
     const float bw = (W - 2 * pad - 6 * s) / 2;
-    if (ImGui::Button((std::string(icon::back) + "  " + tr("Ergebnis")).c_str(), ImVec2(bw, btnH))) {
-        mode_ = Mode::Play;
-        playTab_ = 1;
-        view_ = -1;
-        preview_.reset();
-        resultDismissed_ = false;
-    }
+    if (ImGui::Button((std::string(icon::back) + "  " + tr("Ergebnis")).c_str(), ImVec2(bw, btnH))) toResult();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Zurück zur Ergebnis-Karte mit Revanche, Nachspielen und neuer Partie"));
     ImGui::SameLine(0, 6 * s);
     ImGui::PushFont(theme_.strong, 0.0f);
     if (primaryButton((std::string(rematch ? icon::refresh : icon::add) + " " + (rematch ? tr("Revanche") : tr("Neue Partie"))).c_str(),
-                      ImVec2(bw, btnH))) {
-        if (rematch) {
-            selectedProfile_ = activeProfile_;
-            if (colorChoice_ == 0) colorChoice_ = 1;
-            else if (colorChoice_ == 1) colorChoice_ = 0;
-            startNewGame();
-            mode_ = Mode::Play;
-            playTab_ = 1;
-        } else {
-            newGameChoice();
-        }
-    }
+                      ImVec2(bw, btnH)))
+        again();
     ImGui::PopFont();
     ImGui::SetCursorScreenPos(ImVec2(a.x, b.y + 10 * s));
     ImGui::Dummy(ImVec2(W, 0));

@@ -383,13 +383,13 @@ void GuiApp::drawRightPanel() {
     switch (mode_) {
         case Mode::Play: panelPlay(); break;
         case Mode::Analysis:
+            // Ergebnis-Leiste und Knoepfe stehen jetzt im scrollbaren Inhalt (Handy: mehr Platz fuer die Analyse).
+            // Handy: keine Ueberschrift – unten in der Leiste steht schon "Analyse".
             if (self_.active) {
-                panelHeader(icon::psychology, tr("Selbstanalyse"));
-                gameEndBar();
+                if (!narrow_) panelHeader(icon::psychology, tr("Selbstanalyse"));
                 panelSelfAnalysis();
             } else {
-                panelHeader(icon::analysis, tr("Analyse"));
-                gameEndBar();  // beendete Partie: Ergebnis, Warum, Revanche
+                if (!narrow_) panelHeader(icon::analysis, tr("Analyse"));
                 tabAnalysis();
             }
             break;
