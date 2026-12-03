@@ -468,6 +468,35 @@ void GuiApp::drawHomePhone() {
     const float W = pf.W, x0 = pf.x0, pad = 14 * s, gap = 12 * s;
     float y = pf.y;
 
+    // --- Laufende Partie: ganz oben, ein Tipp und du spielst weiter ------------------------------
+    if (gameInProgress() && game_.ply() > 0 && !pick_.active) {
+        const float board = 92 * s;
+        const float h = pad + board + pad;
+        const ImVec2 a(x0, y), b(x0 + W, y + h);
+        ImGui::SetCursorScreenPos(a);
+        const bool clicked = ImGui::InvisibleButton("##resume", ImVec2(W, h));
+        const bool pressed = ImGui::IsItemActive();
+        theme_.box(dl, a, b, pressed ? c.surfaceRaised : c.surface, 2.0f);
+        dl->AddRectFilled(a, ImVec2(a.x + 5 * s, b.y), Theme::u32(c.accent));  // Akzent-Kante: hier geht es weiter
+        drawMiniBoard(dl, game_.position(), ImVec2(a.x + pad, a.y + pad), board);
+        const float tx = a.x + pad + board + 14 * s;
+        dl->PushClipRect(ImVec2(tx, a.y), ImVec2(b.x - pad, b.y), true);
+        dl->AddText(sf, 17 * s, ImVec2(tx, a.y + pad), Theme::u32(c.text), tr("Laufende Partie"));
+        std::string who = lanActive() ? std::string(tr("WLAN-Partie")) : bot_ ? tr("gegen ") + playerName(botColor_) : std::string(tr("Zu zweit"));
+        who += "  ·  " + std::string(tr("Zug ")) + std::to_string(game_.ply() / 2 + 1);
+        dl->AddText(f, 14 * s, ImVec2(tx, a.y + pad + 24 * s), Theme::u32(c.textMuted), who.c_str());
+        const bool yourTurn = !bot_ || game_.position().sideToMove() != botColor_;
+        dl->AddText(sf, 14.5f * s, ImVec2(tx, a.y + pad + 50 * s), Theme::u32(yourTurn ? c.accent : c.textMuted),
+                    (std::string(icon::play) + "  " + (yourTurn ? tr("Du bist am Zug") : tr("Weiterspielen"))).c_str());
+        dl->PopClipRect();
+        if (clicked) {
+            mode_ = Mode::Play;
+            playTab_ = 1;
+            view_ = -1;
+        }
+        y += h + gap;
+    }
+
     // --- Spielen ---------------------------------------------------------------------------
     {
         const float h = pad + 30 * s + 3 * 54 * s + 2 * 8 * s + pad;

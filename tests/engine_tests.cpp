@@ -110,3 +110,16 @@ TEST_CASE(standard_rules_detection) {
     v.hooks.filterMoves.add("x", 0, [](const Position&, std::vector<Move>&) {});
     CHECK(!usesStandardRules(Game(v)));
 }
+
+TEST_CASE(stockfish_only_gets_real_chess_positions) {
+    // Mods mit "unmoeglichen" Stellungen (z. B. eine Bauernwand) gehen an die eingebaute Engine
+    const auto& reg = PieceRegistry::standard();
+    CHECK(isStandardChessPosition(fromFen(reg, kStandardStartFen)));
+    CHECK(!isStandardChessPosition(fromFen(reg, "rnbqkbnr/pppppppp/pppppppp/8/8/PPPPPPPP/PPPPPPPP/RNBQKBNR w - - 0 1")));
+    CHECK(!isStandardChessPosition(fromFen(reg, "4k3/8/8/8/8/8/8/4K2P w - - 0 1")));   // Bauer auf der Grundreihe
+    CHECK(!isStandardChessPosition(fromFen(reg, "4k3/8/8/8/8/8/8/8 w - - 0 1")));      // kein weisser Koenig
+    CHECK(!isStandardChessPosition(fromFen(reg, "4k3/8/8/8/8/8/8/4R1K1 w - - 0 1")));  // Schwarz im Schach, Weiss am Zug
+    Variant v = standardVariant();
+    v.startFen = "rnbqkbnr/pppppppp/pppppppp/8/8/PPPPPPPP/PPPPPPPP/RNBQKBNR w - - 0 1";
+    CHECK(!usesStandardRules(Game(v)));
+}

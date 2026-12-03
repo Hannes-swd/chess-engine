@@ -394,7 +394,7 @@ void GuiApp::drawRightPanel() {
             }
             break;
         case Mode::Training:
-            panelHeader(icon::training, tr("Training"));
+            if (!(narrow_ && drill_)) panelHeader(icon::training, tr("Training"));  // Handy, waehrend einer Aufgabe: mehr Platz
             panelTraining();
             break;
         case Mode::Plugins:
@@ -838,7 +838,9 @@ void GuiApp::playMoves() {
 
     const float iconH = 22.0f * s + 2 * ImGui::GetStyle().FramePadding.y;
     const float spacingY = ImGui::GetStyle().ItemSpacing.y;
-    const float controlsH = 2 * (iconH + spacingY) + (bot_ && !narrow_ ? ImGui::GetTextLineHeightWithSpacing() + 8 * s : 0) + 10 * s;
+    // Handy: Aktionen mit kleiner Beschriftung darunter (Touch kennt keine Tooltips) – etwas hoeher
+    const float actionH = narrow_ ? 50.0f * s : iconH;
+    const float controlsH = iconH + actionH + 2 * spacingY + (bot_ && !narrow_ ? ImGui::GetTextLineHeightWithSpacing() + 8 * s : 0) + 10 * s;
     ImGui::BeginChild("##moves", ImVec2(0, ImGui::GetContentRegionAvail().y - controlsH), ImGuiChildFlags_None);
     if (lanActive()) lanGamePanel();
     if (pick_.active) secretPickPanel();
@@ -981,32 +983,29 @@ void GuiApp::playMoves() {
         bool enabled;
         int what;
         bool active = false;
+        const char* label = "";  // Handy: kurze Beschriftung
     };
     const bool over = game_.outcome().over();
     const bool hintPossible = !over && (!bot_ || game_.position().sideToMove() != botColor_) && !engineBusy();
     std::vector<Action> actions;
     actions.push_back({"##undo", &icon::undo,
                        settings_.undo ? tr("Zug zurücknehmen (Strg+Z)") : tr("Zurücknehmen ist in den Einstellungen aus"),
-                       settings_.undo && n > 0, 0});
-    actions.push_back({"##flip", &icon::flip, tr("Brett drehen (F)"), true, 1});
+                       settings_.undo && n > 0, 0, false, tr("Zurück")});
+    actions.push_back({"##flip", &icon::flip, tr("Brett drehen (F)"), true, 1, false, tr("Drehen")});
     if (settings_.hintButton)
         actions.push_back({"##hint", &icon::hint,
                            hintRunning() ? tr("Engine überlegt …")
                                          : std::string(tr("Tipp zeigen (H)")) + (bot_ ? tr(", Partie wird ungewertet") : ""),
-                           hintPossible, 2});
+                           hintPossible, 2, false, tr("Tipp")});
     if (settings_.annotations)
-        actions.push_back({"##clear", &icon::clear, tr("Eigene Pfeile und Kreise löschen"), !board_.annotations().empty(), 3});
-    actions.push_back({"##draw", &icon::draw, bot_ ? tr("Remis anbieten") : tr("Remis vereinbaren"), !over && n >= 2, 4});
+        actions.push_back({"##clear", &icon::clear, tr("Eigene Pfeile und Kreise löschen"), !board_.annotations().empty(), 3, false, tr("Löschen")});
+    actions.push_back({"##draw", &icon::draw, bot_ ? tr("Remis anbieten") : tr("Remis vereinbaren"), !over && n >= 2, 4, false, tr("Remis")});
     actions.push_back({"##threats", &icon::threat,
                        settings_.threats ? tr("Bedrohungen ausblenden (T)") : tr("Bedrohungen als rote Pfeile zeigen (T)"), true, 6,
-                       settings_.threats});
+                       settings_.threats, tr("Drohung")});
 
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    for (size_t i = 0; i < actions.size(); ++i) {
-        if (i) ImGui::SameLine(0, 4 * s);
-        const Action& a = actions[i];
-        if (!iconButton(a.id, *a.glyph, a.tip.c_str(), a.active, 0, a.enabled)) continue;
-        switch (a.what) {
+    auto runAction = [&](int what) {
+        switch (what) {
             case 0: undo(); break;
             case 1: flipped_ = !flipped_; break;
             case 2: startHint(); break;
@@ -1017,6 +1016,44 @@ void GuiApp::playMoves() {
                 saveSettings();
                 break;
         }
+    };
+    if (narrow_) {
+        // Handy: gleich breite Felder, Symbol oben, kurze Beschriftung darunter; Aufgeben ganz rechts
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImFont* f = ImGui::GetFont();
+        const int cells = static_cast<int>(actions.size()) + 1;
+        const float W = ImGui::GetContentRegionAvail().x;
+        const float cw = W / static_cast<float>(cells);
+        const ImVec2 o = ImGui::GetCursorScreenPos();
+        auto cell = [&](int i, const char* id, const char* glyph, const char* label, bool enabled, bool active, ImU32 col) {
+            const ImVec2 a(o.x + static_cast<float>(i) * cw, o.y), b(a.x + cw, a.y + actionH);
+            ImGui::SetCursorScreenPos(a);
+            ImGui::BeginDisabled(!enabled);
+            const bool clicked = ImGui::InvisibleButton(id, ImVec2(cw, actionH));
+            const bool pressed = ImGui::IsItemActive();
+            ImGui::EndDisabled();
+            if (active || pressed)
+                dl->AddRectFilled(ImVec2(a.x + 2 * s, a.y), ImVec2(b.x - 2 * s, b.y), Theme::u32(active ? c.accent : c.surfaceRaised));
+            const ImU32 ink = active ? Theme::u32(c.accentText) : enabled ? col : Theme::u32(c.textMuted, 0.45f);
+            Theme::glyphCentered(dl, theme_.body, 22 * s, ImVec2((a.x + b.x) * 0.5f, a.y + 17 * s), ink, glyph);
+            const ImVec2 ts = f->CalcTextSizeA(11.5f * s, FLT_MAX, 0.0f, label);
+            dl->AddText(f, 11.5f * s, ImVec2((a.x + b.x - ts.x) * 0.5f, a.y + 33 * s), ink, label);
+            return clicked && enabled;
+        };
+        for (size_t i = 0; i < actions.size(); ++i) {
+            const Action& a = actions[i];
+            if (cell(static_cast<int>(i), a.id, *a.glyph, a.label, a.enabled, a.active, Theme::u32(c.text))) runAction(a.what);
+        }
+        if (cell(cells - 1, "##resignbtn", icon::flag, tr("Aufgeben"), !over && n > 0, false, Theme::u32(c.textMuted)))
+            ImGui::OpenPopup("##resign");
+        ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + actionH));
+        ImGui::Dummy(ImVec2(W, 0));
+    } else {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    for (size_t i = 0; i < actions.size(); ++i) {
+        if (i) ImGui::SameLine(0, 4 * s);
+        const Action& a = actions[i];
+        if (iconButton(a.id, *a.glyph, a.tip.c_str(), a.active, 0, a.enabled)) runAction(a.what);
     }
     // Aufgeben rechts; wird es neben den Symbolen eng, nur die Fahne (mit Tooltip)
     ImGui::SameLine(0, 4 * s);
@@ -1033,6 +1070,7 @@ void GuiApp::playMoves() {
     ImGui::PopStyleColor();
     ImGui::EndDisabled();
     ImGui::PopStyleColor();
+    }  // PC-Leiste
     if (ImGui::BeginPopup("##resign")) {
         ImGui::TextUnformatted(tr("Wirklich aufgeben?"));
         if (primaryButton(withIcon(icon::flag, tr("Aufgeben")).c_str())) {

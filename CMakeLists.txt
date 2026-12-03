@@ -170,6 +170,7 @@ if(CHESS_BUILD_GUI)
         src/ui/self_analysis.cpp
         src/ui/draw_help.cpp
         src/ui/updater.cpp
+        src/ui/android_bridge.cpp
     )
     if(ANDROID)
         # Android: das Programm ist libmain.so, gestartet von SDLActivity (android/app)

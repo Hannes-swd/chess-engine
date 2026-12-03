@@ -38,6 +38,7 @@ struct AssistSettings {
     bool sounds = true;           // Klang fuer Zug, Schlag, Schach, Zeitnot
     bool premoves = true;         // Zug vormerken, waehrend der Bot denkt
     bool checkUpdates = true;     // beim Start nach einem neuen GitHub-Release schauen
+    bool vibrate = true;          // Handy: kurzes Ruckeln bei Zug, Schlag, Schach, Partieende
     int boardTheme = 0;           // Index in Theme::boardThemes()
     int language = 0;             // 0 Deutsch, 1 Englisch
     int pieceSet = 0;             // 0 Klassisch, 1 Diagramm, 2 Buchstaben

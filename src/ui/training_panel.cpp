@@ -411,6 +411,14 @@ void GuiApp::panelTraining() {
     const Palette& c = theme_.p();
     const float s = theme_.scale;
     const float w = ImGui::GetContentRegionAvail().x / 2;
+    if (narrow_ && drill_) {
+        // Handy, waehrend einer Aufgabe: statt Ueberschrift und zwei Reitern nur ein kleiner Weg zurueck
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        if (ImGui::Button((std::string(icon::back) + "  " + tr("Übersicht")).c_str())) drill_.reset();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    } else {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, ImGui::GetStyle().ItemSpacing.y));
     // Ein Klick auf einen Reiter fuehrt zurueck zur Uebersicht (ganze Seite ohne Brett)
     if (iconTab(icon::training, tr("Aufgaben"), trainTab_ == 0, w)) {
@@ -427,6 +435,7 @@ void GuiApp::panelTraining() {
     ImGui::GetWindowDrawList()->AddLine(ImVec2(lp.x, lp.y - 4 * s), ImVec2(lp.x + 2 * w, lp.y - 4 * s),
                                         Theme::u32(c.border));
     ImGui::Dummy(ImVec2(0, 4 * s));
+    }
     ImGui::BeginChild("##train", ImVec2(0, 0), ImGuiChildFlags_None);
     ImFont* hf = theme_.heading ? theme_.heading : ImGui::GetFont();
     ImDrawList* dl = ImGui::GetWindowDrawList();

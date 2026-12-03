@@ -777,9 +777,15 @@ void GuiApp::pageLan() {
     if (!lanActive()) {
         ImGui::SetCursorScreenPos(ImVec2(pf.x0, colY[0]));
         if (ImGui::Button((std::string(icon::back) + "  " + tr("Zurück")).c_str(), ImVec2(0, 36 * s))) lanView_ = 0;
-        ImGui::SameLine();
+        // Name und "Name ändern": passt es nicht neben "Zurück", in eine eigene Zeile (Handy)
+        const std::string nameLine = tr("Du heißt hier ") + lanName_;
+        const float needW = ImGui::CalcTextSize(nameLine.c_str()).x + ImGui::CalcTextSize(tr("Name ändern")).x + 40 * s;
+        if (ImGui::GetContentRegionAvail().x - ImGui::GetItemRectSize().x - 8 * s > needW)
+            ImGui::SameLine();
+        else
+            ImGui::SetCursorScreenPos(ImVec2(pf.x0, ImGui::GetCursorScreenPos().y + 4 * s));  // eigene Zeile, buendig
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(c.textMuted, "%s", (tr("Du heißt hier ") + lanName_).c_str());
+        ImGui::TextColored(c.textMuted, "%s", nameLine.c_str());
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Text, c.accent);
         if (ImGui::SmallButton(tr("Name ändern"))) mode_ = Mode::Settings;

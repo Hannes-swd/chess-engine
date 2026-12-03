@@ -235,7 +235,9 @@ void GuiApp::pageBots() {
     if (!(narrow_ && editing)) {
         const int cols = std::max(1, static_cast<int>((mainW + gap) / (300 * s + gap)));
         const float cardW = (mainW - (cols - 1) * gap) / cols;
-        const float cardH = 262 * s;
+        // Handy: kompakte Karten (ohne Messbalken) – die Liste wird viel kuerzer; Details zeigt das Zahnrad
+        const bool compact = narrow_;
+        const float cardH = compact ? 136 * s : 262 * s;
         const size_t n = profiles_.size() + 1;  // + "eigenen Bot anlegen"
         for (size_t i = 0; i < n; ++i) {
             const float cx = pf.x0 + (i % cols) * (cardW + gap);
@@ -308,12 +310,18 @@ void GuiApp::pageBots() {
             }
             dl->PopClipRect();
 
-            // Beschreibung (hoechstens drei Zeilen)
+            // Beschreibung (hoechstens drei Zeilen, Handy zwei – neben dem Zahnrad)
             float ty = a.y + pad + 2 * r + 12 * s;
-            dl->PushClipRect(ImVec2(a.x + pad, ty), ImVec2(b.x - pad, ty + 3 * 18 * s), true);
-            dl->AddText(f, 14 * s, ImVec2(a.x + pad, ty), Theme::u32(txt), p.displayDescription(english()).c_str(), nullptr,
-                        cardW - 2 * pad);
+            const int descLines = compact ? 2 : 3;
+            const float descW = cardW - 2 * pad - (compact ? gs + 6 * s : 0.0f);
+            const float lineH = f->CalcTextSizeA(14 * s, FLT_MAX, 0.0f, "Ag").y;
+            dl->PushClipRect(ImVec2(a.x + pad, ty), ImVec2(a.x + pad + descW, ty + descLines * lineH - 1 * s), true);  // nur ganze Zeilen
+            dl->AddText(f, 14 * s, ImVec2(a.x + pad, ty), Theme::u32(txt), p.displayDescription(english()).c_str(), nullptr, descW);
             dl->PopClipRect();
+            if (compact) {
+                drawGear();
+                continue;
+            }
             ty += 3 * 18 * s + 10 * s;
 
             // Stilwerte als kleine Messbalken; Beschriftung so breit wie die laengste

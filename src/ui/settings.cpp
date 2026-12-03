@@ -34,6 +34,7 @@ std::vector<std::pair<const char*, bool AssistSettings::*>> fields() {
         {"sidebarExpanded", &AssistSettings::sidebarExpanded},
         {"autoAnalyse", &AssistSettings::autoAnalyse},
         {"checkUpdates", &AssistSettings::checkUpdates},
+        {"vibrate", &AssistSettings::vibrate},
         {"animations", &AssistSettings::animations},
         {"sounds", &AssistSettings::sounds},
         {"premoves", &AssistSettings::premoves},
@@ -73,7 +74,7 @@ bool AssistSettings::sameAssists(const AssistSettings& o) const {
     for (const auto& [name, member] : fields()) {
         const std::string n = name;
         if (n == "coordinates" || n == "darkTheme" || n == "sidebarExpanded" || n == "autoAnalyse" ||
-            n == "animations" || n == "sounds" || n == "premoves" || n == "checkUpdates")
+            n == "animations" || n == "sounds" || n == "premoves" || n == "checkUpdates" || n == "vibrate")
             continue;
         if (this->*member != o.*member) return false;
     }

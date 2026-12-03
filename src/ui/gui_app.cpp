@@ -769,6 +769,16 @@ void GuiApp::frame() {
     maybeStartBot();
     handleShortcuts();
 
+    // Waehrend einer Partie bleibt der Bildschirm an (Handy: kein Abschalten, waehrend du nachdenkst)
+    {
+        // Sonst darf er wie gewohnt ausgehen (spart Akku) – SDL haelt ihn von sich aus immer an
+        const int keepOn = gameInProgress() && mode_ == Mode::Play ? 1 : 0;
+        if (keepOn != screenKeptOn_) {
+            screenKeptOn_ = keepOn;
+            if (keepOn) SDL_DisableScreenSaver();
+            else SDL_EnableScreenSaver();
+        }
+    }
     // Partie automatisch speichern und werten, sobald sie vorbei ist
     if (game_.outcome().over() && savedGen_ != generation_) savePgn(true);
     rateFinishedGame();
@@ -1024,6 +1034,25 @@ void GuiApp::drawBoardArea() {
     if (secret) {
         secretPickBoardClick();
         drawSecretMarks();
+    }
+    // Handy: ueber das Brett wischen blaettert durch die Zuege (Analyse, Nachspielen, Varianten) –
+    // nach links = weiter, nach rechts = zurueck. Nur wenn das Brett gerade keine Zuege annimmt.
+    if (narrow_ && !interactive && !premoveMode && selfPly < 0 && !pick_.active) {
+        const ImGuiIO& io = ImGui::GetIO();
+        const ImVec2 bmin0 = board_.boardMin(), bmax0 = board_.boardMax();
+        const auto inBoard = [&](ImVec2 p) { return p.x >= bmin0.x && p.x <= bmax0.x && p.y >= bmin0.y && p.y <= bmax0.y; };
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) swipeOnBoard_ = inBoard(io.MouseClickedPos[0]);
+        if (swipeOnBoard_ && ImGui::IsMouseDown(ImGuiMouseButton_Left) && io.MousePos.x > -1e6f) swipeLast_ = io.MousePos;
+        if (swipeOnBoard_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            swipeOnBoard_ = false;
+            const float dx = swipeLast_.x - io.MouseClickedPos[0].x, dy = swipeLast_.y - io.MouseClickedPos[0].y;
+            if (std::fabs(dx) > 50 * s && std::fabs(dx) > 1.5f * std::fabs(dy)) {
+                const int step = dx < 0 ? 1 : -1;
+                if (preview_) setPreviewIndex(preview_->index + step);
+                else setView(std::clamp(viewPly() + step, 0, game_.ply()));
+                autoplay_ = false;
+            }
+        }
     }
     if (premove_ && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
         ImGui::IsMouseHoveringRect(board_.boardMin(), board_.boardMax()))
@@ -1697,6 +1726,9 @@ bool GuiApp::settingsPart(int part) {
     sectionTitle(tr("Darstellung und Klang"));
     option(tr("Figuren gleiten lassen"), &settings_.animations, tr("Kurze Bewegung statt Springen, auch beim Nachspielen."));
     option(tr("Klänge"), &settings_.sounds, tr("Leise Klänge für Zug, Schlag, Schach, Zeitnot und Partieende."));
+#ifdef __ANDROID__
+    option(tr("Vibration"), &settings_.vibrate, tr("Kurzes Ruckeln bei Zug, Schlag, Schach, Zeitnot und Partieende."));
+#endif
     option(tr("Partie nach dem Ende automatisch analysieren"), &settings_.autoAnalyse, nullptr);
     option(tr("Koordinaten am Brettrand"), &settings_.coordinates, nullptr);
 

@@ -9,6 +9,7 @@
 #include "ui/i18n.hpp"
 
 #include "core/notation.hpp"
+#include "ui/android_bridge.hpp"
 #include "ui/icons.hpp"
 
 #include <algorithm>
@@ -387,6 +388,46 @@ void GuiApp::selfComparison() {
 void GuiApp::selfAnalysisButtons() {
     const float s = theme_.scale;
     const float W = ImGui::GetContentRegionAvail().x;
+    auto share = [&] {
+        // Android: Teilen-Menue (WhatsApp, Mail, Lichess ...); sonst die PGN in die Zwischenablage
+        const std::string pgn = pgnText();
+        const std::string subject = tr("Schachpartie: ") + playerName(Color::White) + " – " + playerName(Color::Black);
+        if (!android::shareText(subject, pgn)) {
+            ImGui::SetClipboardText(pgn.c_str());
+            setStatus(tr("PGN kopiert – z. B. für lichess.org/paste"));
+        }
+    };
+    if (narrow_) {
+        // Handy: drei Felder mit Symbol und kurzer Beschriftung (wie die Leiste unter dem Brett)
+        const Palette& c = theme_.p();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImFont* f = ImGui::GetFont();
+        const float h = 52 * s, gap = 6 * s, cw = (W - 2 * gap) / 3;
+        const ImVec2 o = ImGui::GetCursorScreenPos();
+        auto cell = [&](int i, const char* id, const char* glyph, const char* label, bool enabled, bool on) {
+            const ImVec2 a(o.x + i * (cw + gap), o.y), b(a.x + cw, a.y + h);
+            ImGui::SetCursorScreenPos(a);
+            ImGui::BeginDisabled(!enabled);
+            const bool clicked = ImGui::InvisibleButton(id, ImVec2(cw, h));
+            const bool pressed = ImGui::IsItemActive();
+            ImGui::EndDisabled();
+            theme_.box(dl, a, b, pressed ? c.surfaceRaised : c.surface, 1.5f);
+            const ImU32 ink = !enabled ? Theme::u32(c.textMuted, 0.45f) : on ? Theme::u32(c.accent) : Theme::u32(c.text);
+            Theme::glyphCentered(dl, theme_.body, 22 * s, ImVec2((a.x + b.x) * 0.5f, a.y + 18 * s), ink, glyph);
+            dl->PushClipRect(a, b, true);
+            const ImVec2 ts = f->CalcTextSizeA(12 * s, FLT_MAX, 0.0f, label);
+            dl->AddText(f, 12 * s, ImVec2(std::max(a.x + 4 * s, (a.x + b.x - ts.x) * 0.5f), a.y + 34 * s), ink, label);
+            dl->PopClipRect();
+            return clicked && enabled;
+        };
+        if (cell(0, "##selfbtn", icon::psychology, tr("Selbstanalyse"), game_.ply() >= 2, false)) startSelfAnalysis();
+        const bool in = !gameCollection_.empty();
+        if (cell(1, "##collbtn", icon::star, in ? gameCollection_.c_str() : tr("Sammlung"), canCollect(), in)) openCollectDialog();
+        if (cell(2, "##sharebtn", icon::share, android::available() ? tr("Teilen") : tr("PGN kopieren"), game_.ply() > 0, false)) share();
+        ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + h + 6 * s));
+        ImGui::Dummy(ImVec2(W, 0));
+        return;
+    }
     const float bw = (W - 6 * s) / 2;
     ImGui::BeginDisabled(game_.ply() < 2);
     if (ImGui::Button((std::string(icon::psychology) + "  " + tr("Selbstanalyse")).c_str(), ImVec2(bw, 38 * s))) startSelfAnalysis();

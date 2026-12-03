@@ -228,7 +228,7 @@ float GuiApp::modpackSection(float x0, float W, float y) {
     ImGui::SetCursorScreenPos(ImVec2(x0, y));
     const float saveW = std::min(ImGui::CalcTextSize(tr("Auswahl speichern")).x + 2 * ImGui::GetStyle().FramePadding.x + 8 * s, W * 0.5f);
     ImGui::SetNextItemWidth(W - saveW - 8 * s);
-    ImGui::InputTextWithHint("##mpname", tr("Name für dein Modpack"), modpackNameBuf_, sizeof(modpackNameBuf_));
+    ImGui::InputTextWithHint("##mpname", tr("Modpack-Name"), modpackNameBuf_, sizeof(modpackNameBuf_));  // kurz: passt auch am Handy
     ImGui::SameLine(0, 8 * s);
     ImGui::BeginDisabled(settings_.plugins.empty() || !modpackNameBuf_[0]);
     if (ImGui::Button(tr("Auswahl speichern"), ImVec2(saveW, 0))) {

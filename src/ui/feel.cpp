@@ -2,6 +2,7 @@
 // eigene Bots anlegen, Stockfish nachtraeglich finden.
 
 #include "ui/gui_app.hpp"
+#include "ui/android_bridge.hpp"
 #include "ui/i18n.hpp"
 
 #include "app/environment.hpp"
@@ -46,6 +47,21 @@ std::string jsonString(const std::string& s) {
 // ===========================================================================
 
 void GuiApp::playSound(Sound::Kind kind) {
+    // Handy: kurz ruckeln (unabhaengig vom Ton) – staerker bei Schlag, Schach und Partieende
+    if (!sandbox_ && settings_.vibrate && android::available()) {
+        int ms = 0;
+        switch (kind) {
+            case Sound::Kind::Move: ms = 12; break;
+            case Sound::Kind::Capture: ms = 25; break;
+            case Sound::Kind::Check: ms = 45; break;
+            case Sound::Kind::End: ms = 90; break;
+            case Sound::Kind::Tick: ms = 8; break;
+            case Sound::Kind::Wrong: ms = 60; break;
+            case Sound::Kind::Correct: ms = 20; break;
+            default: break;
+        }
+        android::vibrate(ms);
+    }
     if (sandbox_ || !settings_.sounds) return;
     if (!soundTried_) {  // Audio erst beim ersten Klang starten
         soundTried_ = true;

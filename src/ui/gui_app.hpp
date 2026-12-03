@@ -308,6 +308,10 @@ private:
     float modpackSection(float x0, float W, float y);  // Mods-Seite; liefert die naechste freie Zeile
 
     // --- Updates (updater.cpp): neues GitHub-Release vorschlagen und installieren ---------------------
+    int screenKeptOn_ = -1;         // Bildschirm bleibt waehrend einer Partie an (-1 = noch nicht gesetzt)
+    bool swipeOnBoard_ = false;     // Handy: Wisch ueber das Brett blaettert durch die Zuege
+    ImVec2 swipeLast_{};
+
     struct UpdateState {
         std::future<std::string> check;          // Antwort von GitHub (JSON), leer bei Fehler
         std::shared_ptr<std::string> checkError = std::make_shared<std::string>();

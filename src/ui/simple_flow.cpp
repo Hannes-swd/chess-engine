@@ -76,7 +76,10 @@ float GuiApp::gameOptionsRow(float x0, float W, float y, int& tc, int& color) {
     ImGui::PushTextWrapPos(x0 + W);
     ImGui::TextColored(c.textMuted, "%s", text.c_str());
     ImGui::PopTextWrapPos();
-    if (fits) ImGui::SameLine();  // sonst steht der Link in der naechsten Zeile
+    if (fits)
+        ImGui::SameLine();
+    else
+        ImGui::SetCursorScreenPos(ImVec2(x0, ImGui::GetCursorScreenPos().y));  // naechste Zeile, buendig mit dem Text
     ImGui::PushStyleColor(ImGuiCol_Text, c.accent);
     if (ImGui::SmallButton(tr("Mods ändern"))) mode_ = Mode::Plugins;
     ImGui::PopStyleColor();

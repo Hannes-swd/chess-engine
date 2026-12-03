@@ -29,6 +29,35 @@ public class ChessActivity extends SDLActivity {
     // Android verlangt immer ein "Installieren" vom Nutzer – stiller Einbau geht nur mit Root.
     // ---------------------------------------------------------------------------------------------
 
+    /** Kurzes Ruckeln (Zug, Schlag, Schach, Partieende). */
+    @SuppressWarnings("deprecation")
+    public static void vibrate(int ms) {
+        ChessActivity a = self;
+        if (a == null || ms <= 0) return;
+        try {
+            android.os.Vibrator v = (android.os.Vibrator) a.getSystemService(Context.VIBRATOR_SERVICE);
+            if (v == null || !v.hasVibrator()) return;
+            v.vibrate(android.os.VibrationEffect.createOneShot(ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** "Teilen"-Menue von Android mit einem Text (z. B. die Partie als PGN fuer WhatsApp, Mail, Lichess). */
+    public static void shareText(String subject, String text) {
+        ChessActivity a = self;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            try {
+                android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(android.content.Intent.EXTRA_SUBJECT, subject);
+                i.putExtra(android.content.Intent.EXTRA_TEXT, text);
+                a.startActivity(android.content.Intent.createChooser(i, subject));
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     public static long updateDone() { return dlDone; }
     public static long updateTotal() { return dlTotal; }
 
